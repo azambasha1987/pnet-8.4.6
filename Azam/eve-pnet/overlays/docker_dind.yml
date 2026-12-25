@@ -1,0 +1,15 @@
+---
+# PNETLab Docker-in-Docker (DinD) dormant 0-byte template (GAP-08).
+# Runs an isolated inner dockerd inside the container with strict memory/PID cgroup caps;
+# NEVER mounts host /var/run/docker.sock. Signed automatically via pnetlab-template-sign.
+type: docker
+name: Docker-DinD
+description: Isolated Docker-in-Docker Lab Engine
+icon: Dockerserver-1.png
+ethernet: 4
+console: telnet
+cpulimit: 1
+cpu: 2
+ram: 2048
+dock_args: --privileged --cap-add=SYS_ADMIN --net=none
+docker_shell: echo "Isolated DinD container ready (host docker.sock NOT mounted)."; exec /bin/sh -c "command -v bash >/dev/null && exec bash || exec sh"

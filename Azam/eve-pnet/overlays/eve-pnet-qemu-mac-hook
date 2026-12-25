@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# eve-pnet QEMU per-NIC MAC pinning wrapper (GAP-04)
+# Deployed at /usr/local/sbin/eve-pnet-qemu-mac-hook and SYMLINKED from
+# /opt/qemu-<ver>/bin/qemu-system-{x86_64,i386} (Azam-Patches skips symlinks!).
+# Zero-overhead pass-through (<0.1 ms) when the active lab has no pinned MACs.
+set -u
+
+BIN_NAME="$(basename "$0")"
+REAL_QEMU_DIR="${EVE_PNET_REAL_QEMU_DIR:-/usr/bin}"
+REAL_QEMU="${REAL_QEMU_DIR}/${BIN_NAME}"
+if [ ! -x "$REAL_QEMU" ]; then
+    REAL_QEMU="${REAL_QEMU_DIR}/qemu-system-x86_64"
+fi
+
+if [ "${_EVE_PNET_MAC_DONE:-0}" = "1" ]; then
+    exec "$REAL_QEMU" "$@"
+fi
+export _EVE_PNET_MAC_DONE=1
+
+# Resolve run directory:
+#  - PNETLab 8.4.1: /opt/unetlab/tmp/<lab_session>/<node_session>
+#  - Legacy layout: /opt/unetlab/tmp/<pod>/<lab-uuid>/<node-id>
+CUR_DIR="$PWD"
+NODE_KEY="${CUR_DIR##*/}"
+PARENT_DIR="${CUR_DIR%/*}"
+LAB_KEY="${PARENT_DIR##*/}"
+DATA_ROOT="${EVE_PNET_DATA_ROOT:-/opt/unetlab/data/eve-pnet}"
+
+MAC_JSON=""
+if [[ "$LAB_KEY" =~ ^[0-9]+$ ]] && [ -f "${DATA_ROOT}/first-mac/by-session/${LAB_KEY}.json" ]; then
+    MAC_JSON="${DATA_ROOT}/first-mac/by-session/${LAB_KEY}.json"
+elif [[ "$LAB_KEY" =~ ^[0-9a-fA-F-]{36}$ ]] && [ -f "${DATA_ROOT}/first-mac/${LAB_KEY,,}.json" ]; then
+    MAC_JSON="${DATA_ROOT}/first-mac/${LAB_KEY,,}.json"
+fi
+
+# Extract -uuid <node_uuid> as secondary lookup key
+NODE_UUID=""
+PREV_UUID=0
+for arg in "$@"; do
+    if [ "$PREV_UUID" -eq 1 ]; then
+        NODE_UUID="$arg"
+        break
+    fi
+    if [ "$arg" = "-uuid" ]; then
+        PREV_UUID=1
+    fi
+done
+
+# Fast exit when lab has no first-mac overrides
+if [ -z "$MAC_JSON" ] || ! [[ "$NODE_KEY" =~ ^[0-9]+$ ]]; then
+    exec "$REAL_QEMU" "$@"
+fi
+
+# Zero-Python Go fast-path (preserves exact PID via syscall.Exec)
+EXTCTL_BIN="${EVE_PNET_EXTCTL:-/usr/local/sbin/pnet-extctl}"
+if [ -x "$EXTCTL_BIN" ]; then
+    exec "$EXTCTL_BIN" mac exec "$REAL_QEMU" "$MAC_JSON" "$NODE_KEY" "$NODE_UUID" -- "$@"
+fi
+
+# Fallback python3 path for unit dry tests without Linux extctl binary
+PY_BIN="${EVE_PNET_PYTHON:-}"
+if [ -z "$PY_BIN" ]; then
+    PY_BIN="$(command -v python3 2>/dev/null || true)"
+fi
+MAC_PAIRS=""
+if [ -n "$PY_BIN" ]; then
+    MAC_PAIRS="$("$PY_BIN" - "$MAC_JSON" "$NODE_KEY" "$NODE_UUID" <<'PYEOF' 2>/dev/null | tr -d '\r' || true
+import json, sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as f:
+        doc = json.load(f)
+    nodes = doc.get("nodes") or {}
+    n = nodes.get(sys.argv[2]) or (nodes.get(sys.argv[3].lower()) if sys.argv[3] else None)
+    if n:
+        ifaces = dict(n.get("interfaces") or {})
+        if n.get("first_mac") and "0" not in ifaces:
+            ifaces["0"] = n["first_mac"]
+        for k, v in ifaces.items():
+            if k.isdigit() and v:
+                print(f"{k}={v}")
+except Exception:
+    pass
+PYEOF
+)"
+fi
+
+if [ -z "$MAC_PAIRS" ]; then
+    exec "$REAL_QEMU" "$@"
+fi
+
+declare -A PIN_MAP=()
+while IFS='=' read -r idx mac; do
+    [ -n "$idx" ] && [ -n "$mac" ] && PIN_MAP["$idx"]="$mac"
+done <<< "$MAC_PAIRS"
+
+OUT_ARGS=()
+EXPECT_DEV=0
+for arg in "$@"; do
+    if [ "$EXPECT_DEV" -eq 1 ]; then
+        EXPECT_DEV=0
+        if [[ "$arg" =~ netdev=net([0-9]+) ]]; then
+            N_IDX="${BASH_REMATCH[1]}"
+            NEW_MAC="${PIN_MAP[$N_IDX]:-}"
+            if [ -n "$NEW_MAC" ]; then
+                if [[ "$arg" =~ mac=([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2} ]]; then
+                    arg="$(printf '%s' "$arg" | sed -E "s/mac=([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}/mac=${NEW_MAC}/")"
+                else
+                    arg="${arg},mac=${NEW_MAC}"
+                fi
+            fi
+        fi
+        OUT_ARGS+=("$arg")
+        continue
+    fi
+    if [ "$arg" = "-device" ]; then
+        EXPECT_DEV=1
+    fi
+    OUT_ARGS+=("$arg")
+done
+
+exec "$REAL_QEMU" "${OUT_ARGS[@]}"

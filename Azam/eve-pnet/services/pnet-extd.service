@@ -1,0 +1,30 @@
+[Unit]
+Description=EVE-PNET Feature Extension Proxy & API Daemon (pnet-extd)
+After=network-online.target pnetlab-webd.service
+Wants=pnetlab-webd.service
+OnFailure=eve-pnet-failsafe.service
+StartLimitIntervalSec=15
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=root
+Group=root
+Environment=GOMEMLIMIT=16MiB
+Environment=GOGC=25
+EnvironmentFile=-/etc/default/eve-pnet
+ExecStartPre=/bin/sh -c 'if [ "${EVE_PNET_NO_TLS:-0}" != "1" ]; then for i in $(seq 1 10); do ss -Htlpn 2>/dev/null | grep -q "127.0.0.1:8024" && exit 0; sleep 0.3; done; fi; exit 0'
+ExecStart=/usr/local/sbin/pnet-extd
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+MemoryHigh=24M
+MemoryMax=32M
+KillMode=mixed
+TimeoutStopSec=15
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_NET_ADMIN CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER CAP_SETGID CAP_SETUID CAP_SYS_PTRACE
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_PACKET AF_NETLINK
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

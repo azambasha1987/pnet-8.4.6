@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+APPLIER="/usr/local/lib/eve-pnet/apply-eve-pnet.sh"
+if [ ! -f "$APPLIER" ]; then
+    exit 0
+fi
+if [ -f /etc/eve-pnet/satellite.mode ]; then
+    exec bash "$APPLIER" --satellite --reconcile
+fi
+exec bash "$APPLIER" --reconcile

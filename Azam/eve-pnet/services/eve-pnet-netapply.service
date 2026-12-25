@@ -1,0 +1,12 @@
+[Unit]
+Description=EVE-PNET Boot Network Reconciler (nat0, wg0, pnet0 IPv6 after ovfstartup & docker)
+After=pnetlab-ovfstartup.service docker.service network-online.target
+Wants=pnetlab-ovfstartup.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/pnet-extctl net reconcile
+
+[Install]
+WantedBy=multi-user.target

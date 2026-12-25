@@ -1,0 +1,80 @@
+{
+  "version": "2.0.0",
+  "engine": "Azam-Patches",
+  "target_release": "8.4.1resolute1",
+  "patches": [
+    {
+      "id": "INSTALLER_LOG_NAME",
+      "target_glob": "install-pnetlab-*-resolute.sh",
+      "description": "Correct installer log filename from noble.log to resolute.log",
+      "already_fixed_regex": "LOG=[\"']/var/log/install-pnetlab-resolute\\.log[\"']",
+      "find_regex": "LOG=[\"']/var/log/install-pnetlab-noble\\.log[\"']",
+      "replace_with": "LOG=\"/var/log/install-pnetlab-resolute.log\""
+    },
+    {
+      "id": "INSTALLER_OFFLINE_APT_RESILIENCE",
+      "target_glob": "install-pnetlab-*-resolute.sh",
+      "description": "Convert fatal initial apt-get update die() into a warning so offline/air-gapped installs can proceed",
+      "already_fixed_regex": "apt-get update -q >> \"\\$LOG\" 2>&1 \\|\\| warn \"apt-get update",
+      "find_regex": "apt-get update -q >> \"\\$LOG\" 2>&1 \\|\\| die \"apt-get update failed \\(need internet to Ubuntu mirrors\\)\"",
+      "replace_with": "apt-get update -q >> \"$LOG\" 2>&1 || warn \"apt-get update failed (continuing with local/cached packages)\""
+    },
+    {
+      "id": "INSTALLER_VERIFY_BUNDLE_EXCLUDE",
+      "target_glob": "install-pnetlab-*-resolute.sh",
+      "description": "Exclude repo metadata and Azam-Patches/Azam-Docs from 8.4.1 verify_bundle() file check",
+      "action": "installer_verify_bundle_exclude"
+    },
+    {
+      "id": "PRESERVE_STATIC_IP",
+      "target_glob": "install-pnetlab-*-resolute.sh",
+      "description": "Introspect active routing and Netplan to preserve static IP configuration on pnet0 bridge, preventing DHCP overwrite",
+      "action": "preserve_static_ip"
+    },
+    {
+      "id": "IOL_CMD_OVERLAY",
+      "target_glob": "iol-cmd.py",
+      "description": "Keep bundled iol-cmd.py synchronized with hardened overlays/iol-cmd.py (IAC stripping, latest-chunk pagination, port validation)",
+      "action": "overlay",
+      "source_overlay": "overlays/iol-cmd.py"
+    },
+    {
+      "id": "SATELLITE_JOIN_SYMLINK",
+      "target_glob": "install-pnetlab-*-resolute.sh",
+      "description": "Ensure pnet-satellite-join is symlinked into /usr/local/sbin for standard system PATH resolution",
+      "already_fixed_regex": "ln -sf /opt/unetlab/scripts/pnet-satellite-join /usr/local/sbin/pnet-satellite-join",
+      "find_regex": "apt-mark hold pnetlab-go pnetlab-go-docker",
+      "replace_with": "# Ensure cluster satellite utilities are available in system PATH\\nif [ -f /opt/unetlab/scripts/pnet-satellite-join ]; then ln -sf /opt/unetlab/scripts/pnet-satellite-join /usr/local/sbin/pnet-satellite-join; fi\\n\\napt-mark hold pnetlab-go pnetlab-go-docker"
+    },
+    {
+      "id": "INSTALLER_QEMU_OPTIMIZATIONS",
+      "target_glob": "install-pnetlab-*-resolute.sh",
+      "description": "Ensure installer triggers Azam-Patches platform hotfixes, hypervisor tuning, and self-healing hooks",
+      "action": "installer_qemu_optimizations"
+    },
+    {
+      "id": "LAB_LAYOUT_SYNC",
+      "target_glob": "install-pnetlab-*-resolute.sh",
+      "description": "Verify installer deploys eager Workspace Lab Layout synchronization",
+      "action": "bundle_hook_check",
+      "markers": ["Azam-Patches/apply-fixes.sh", "Azam-Patches/apply-optimizations.sh"],
+      "label": "Lab layout sync"
+    },
+    {
+      "id": "ENGINE_PATH_VALIDATOR_DOT",
+      "target_glob": "install-pnetlab-*-resolute.sh",
+      "description": "Verify installer hooks pnetlab-webd path validator patch",
+      "action": "bundle_hook_check",
+      "markers": ["patch-path-validator.py", "Azam-Patches/apply-fixes.sh", "Azam-Patches/apply-optimizations.sh"],
+      "label": "Path validator"
+    },
+    {
+      "id": "WORKSPACE_EXPORT_ARCHIVE_CAP",
+      "target_glob": "install-pnetlab-*-resolute.sh",
+      "description": "Verify installer hooks pnetlab-webd export/import archive limit check",
+      "action": "bundle_hook_check",
+      "markers": ["patch-export-limits.py", "Azam-Patches/apply-fixes.sh", "Azam-Patches/apply-optimizations.sh"],
+      "label": "Export archive limits"
+    }
+  ]
+}

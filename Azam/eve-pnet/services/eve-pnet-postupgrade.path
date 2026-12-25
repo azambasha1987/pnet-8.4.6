@@ -1,0 +1,16 @@
+[Unit]
+Description=Watch dpkg info for pnetlab-go/qemu package upgrades to reconcile eve-pnet
+After=local-fs.target
+
+[Path]
+PathChanged=/var/lib/dpkg/info/pnetlab-go.list
+PathChanged=/var/lib/dpkg/info/pnetlab-go:amd64.list
+PathChanged=/var/lib/dpkg/info/pnetlab-go-docker.list
+PathChanged=/var/lib/dpkg/info/pnetlab-go-docker:amd64.list
+PathChanged=/var/lib/dpkg/info/pnetlab-qemu.list
+PathChanged=/var/lib/dpkg/info/pnetlab-qemu:amd64.list
+Unit=eve-pnet-postupgrade.service
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=multi-user.target

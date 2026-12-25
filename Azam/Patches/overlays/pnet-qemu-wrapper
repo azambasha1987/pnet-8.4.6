@@ -1,0 +1,928 @@
+#!/bin/bash
+# ==============================================================================
+# PNET-GO Universal High-Performance QEMU Compatibility & Optimization Wrapper
+# Author: Azam Basha (AzamLabs)
+#
+# Hardened & Version-Aware Enhancements:
+# - Canonical self-exec loop prevention (never executes itself or CWD overrides)
+# - Detects QEMU binary version and x86/non-x86 target arch dynamically
+# - Gates aio=io_uring (>=5.0), hpet=off (>=5.1 & x86 PCI/PC/Q35), detect-zeroes (>=2.6)
+# - Skips readonly, pflash, floppy, and case-insensitive .iso drives cleanly
+# - Preserves USB bus when graphical nodes use -usbdevice tablet
+# - Matches exact netdev type=tap and verifies /dev/vhost-net accessibility
+# - Normalizes double-dash (--) QEMU options and case-insensitive OS/NIC tokens
+# ==============================================================================
+
+PROG="$(basename "$0")"
+SELF_PATH="$0"
+[[ "$SELF_PATH" == */* ]] || SELF_PATH="$(command -v -- "$0" 2>/dev/null || printf '/usr/bin/%s' "$PROG")"
+SELF_REAL="$(readlink -f "$SELF_PATH" 2>/dev/null || printf '%s' "$SELF_PATH")"
+BIN_DIR="$(dirname "$SELF_PATH")"
+
+REAL_BIN=""
+for cand in "${BIN_DIR}/${PROG}.real" "/usr/bin/${PROG}.real" "/usr/bin/${PROG}"; do
+    if [ -x "$cand" ] && [ ! -d "$cand" ]; then
+        cand_real="$(readlink -f "$cand" 2>/dev/null || printf '%s' "$cand")"
+        if [ "$cand_real" != "$SELF_REAL" ] && [ -z "${_PNET_QEMU_WRAPPED:-}" ]; then
+            REAL_BIN="$cand"
+            break
+        fi
+    fi
+done
+
+if [ -z "$REAL_BIN" ]; then
+    printf 'pnet-qemu-wrapper: real binary not found or recursive loop avoided for %s\n' "$PROG" >&2
+    exit 127
+fi
+
+export _PNET_QEMU_WRAPPED=1
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
+
+# Fast-path for empty invocations, help, or version queries
+if [ $# -eq 0 ]; then
+    exec "$REAL_BIN"
+fi
+for arg in "$@"; do
+    case "$arg" in
+        -help|--help|-h|-version|--version|help|\?|*,help|*,?)
+            exec "$REAL_BIN" "$@"
+            ;;
+    esac
+done
+
+IS_X86=0
+case "$PROG" in
+    *x86_64*|*i386*) IS_X86=1 ;;
+esac
+
+# Detect QEMU version from directory name (/opt/qemu-X.Y.Z/bin) or --version
+QEMU_MAJ=0
+QEMU_MIN=0
+if [[ "$BIN_DIR" =~ qemu-([0-9]+)\.([0-9]+) ]]; then
+    QEMU_MAJ="${BASH_REMATCH[1]}"
+    QEMU_MIN="${BASH_REMATCH[2]}"
+else
+    qver_str=$("$REAL_BIN" --version 2>/dev/null | head -n1 || true)
+    if [[ "$qver_str" =~ version[[:space:]]+([0-9]+)\.([0-9]+) ]]; then
+        QEMU_MAJ="${BASH_REMATCH[1]}"
+        QEMU_MIN="${BASH_REMATCH[2]}"
+    fi
+fi
+
+qemu_ge() {
+    local req_maj="$1" req_min="$2"
+    [ "$QEMU_MAJ" -gt "$req_maj" ] || { [ "$QEMU_MAJ" -eq "$req_maj" ] && [ "$QEMU_MIN" -ge "$req_min" ]; }
+}
+
+SUPPORTS_IO_URING=0
+if qemu_ge 5 0; then
+    _iouring_dis="$(cat /proc/sys/kernel/io_uring_disabled 2>/dev/null || echo 0)"
+    if [ "$_iouring_dis" = "0" ] || [ -z "$_iouring_dis" ]; then
+        SUPPORTS_IO_URING=1
+    fi
+fi
+SUPPORTS_HPET_PROP=0; qemu_ge 5 1 && SUPPORTS_HPET_PROP=1
+SUPPORTS_DETECT_ZEROES=0; qemu_ge 2 6 && SUPPORTS_DETECT_ZEROES=1
+SUPPORTS_AUDIODEV_NONE=0; qemu_ge 4 2 && SUPPORTS_AUDIODEV_NONE=1
+SUPPORTS_FREE_PAGE_REPORT=0; qemu_ge 5 1 && SUPPORTS_FREE_PAGE_REPORT=1
+LEGACY_REALTIME_REMOVED=0; qemu_ge 6 0 && LEGACY_REALTIME_REMOVED=1
+LEGACY_NODEFCONFIG_REMOVED=0; qemu_ge 6 0 && LEGACY_NODEFCONFIG_REMOVED=1
+
+HAS_KVM=0
+[ -c /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ] && HAS_KVM=1
+
+HAS_VHOST_NET=0
+[ -c /dev/vhost-net ] && [ -w /dev/vhost-net ] && HAS_VHOST_NET=1
+
+translate_machine() {
+    local val="$1"
+    val=$(printf '%s' "$val" | sed -E 's/(^|,|type=)pc-q35-[0-4]\.[0-9]+(\.[0-9]+)?(,|$)/\1q35\3/g; s/(^|,|type=)pc(-i440fx)?-[0-4]\.[0-9]+(\.[0-9]+)?(,|$)/\1pc\4/g; s/(^|,)svm=(on|off)(,|$)/\1\3/gi; s/,,+/,/g; s/^,//; s/,$//')
+    local val_lc="${val,,}"
+    # Skip hpet=off on non-x86, older QEMU (<5.1), or machines lacking hpet property (none/isapc/microvm)
+    if [ "$IS_X86" -eq 1 ] && [ "$SUPPORTS_HPET_PROP" -eq 1 ] \
+       && [[ "$val_lc" != *"hpet="* ]] \
+       && [[ ! "$val_lc" =~ (^|,)(type=)?(none|isapc|microvm)(,|$) ]]; then
+        val="${val},hpet=off"
+    fi
+    printf '%s' "$val"
+}
+
+_norm_opt() {
+    local raw="$1"
+    if [[ "$raw" == --* ]]; then
+        printf '%s' "-${raw#--}"
+    else
+        printf '%s' "$raw"
+    fi
+}
+
+# Pass 1: Classify node type, OS/appliance quirks, and existing flags
+IS_GRAPHICAL=0
+IS_WINDOWS=0
+IS_VIOS_OR_L2=0
+IS_ASA=0
+IS_NXOS=0
+IS_ISE=0
+IS_FTD_OR_FMC=0
+IS_CAT9KV=0
+IS_LINUX_GUEST=0
+IS_SDWAN=0
+IS_CATMANAGER=0
+IS_CAT8K=0
+IS_SDWAN_MANAGER=0
+IS_WLC_OR_AP=0
+IS_C9800CL=0
+IS_CVAP=0
+IS_WIFICLIENT=0
+IS_VMXNET3_VIRTIO=0
+SKIP_VIRTIO_NET=0
+VIRTIO_NET_OPTIN=0
+SKIP_BALLOON=0
+IS_TCG=0
+MACHINE_NON_PCI=0
+MACHINE_NO_HPET=0
+HAS_LOST_TICK=0
+HAS_BALLOON=0
+HAS_NOGRAPHIC=0
+HAS_DAEMONIZE=0
+HAS_USB_BUS=0
+HAS_AUDIO_FLAG=0
+HAS_CPU_ARG=0
+USES_USBDEVICE_TABLET=0
+MACHINE_SEEN=0
+NIC_COUNT=0
+
+_classify_token_identity() {
+    local tl="${1,,}"
+    case "$tl" in
+        *windows*|*/win[0-9_-]*|*[-_]win[0-9_-]*|*win10*|*win-10*|*win11*|*win-11*|*win7*|*winxp*|*win20*|*win2k*|*win8*|*winserver*|*virtio-win*)
+            IS_WINDOWS=1 ;;
+    esac
+    case "$tl" in
+        *winserver*)
+            SKIP_VIRTIO_NET=1
+            ;;
+    esac
+    case "$tl" in
+        *ise-*|*/ise*|/ise.y*ml)
+            IS_ISE=1
+            VIRTIO_NET_OPTIN=1
+            ;;
+        *ftd*|*fmc*)
+            IS_FTD_OR_FMC=1
+            ;;
+    esac
+    case "$tl" in
+        */vios*|*[-_]vios*|*/iosv*|*[-_]iosv*)
+            IS_VIOS_OR_L2=1
+            SKIP_VIRTIO_NET=1
+            ;;
+        */asa[-_0-9.]*|*[-_]asa[-_0-9.]*|*/pix[-_0-9.]*|*[-_]pix[-_0-9.]*|*legacy-nic*)
+            IS_ASA=1
+            SKIP_VIRTIO_NET=1
+            ;;
+        */asav*|*[-_]asav*)
+            IS_ASA=1
+            ;;
+        *nxos*)
+            IS_NXOS=1
+            SKIP_VIRTIO_NET=1
+            ;;
+        *arubacx*|*dellos10*|*vqfxpfe*|*xrv9k*)
+            SKIP_VIRTIO_NET=1
+            ;;
+        *c8000v*|*c8000vcm*|*catc8k*|*catalyst8000v*|*cat8000v*)
+            IS_SDWAN=1
+            IS_CAT8K=1
+            IS_VMXNET3_VIRTIO=1
+            VIRTIO_NET_OPTIN=1
+            ;;
+        *csr1000vng*|*catc1k*|*cat-sdwan-edge*|*csr8000v*|*isrv*)
+            IS_SDWAN=1
+            IS_VMXNET3_VIRTIO=1
+            VIRTIO_NET_OPTIN=1
+            ;;
+        *catmanager*|*cat-sdwan-manager*)
+            IS_SDWAN=1
+            IS_CATMANAGER=1
+            VIRTIO_NET_OPTIN=1
+            ;;
+        *vtmgmt*|*viptela-vmanage*)
+            IS_SDWAN=1
+            IS_SDWAN_MANAGER=1
+            VIRTIO_NET_OPTIN=1
+            ;;
+        *catcontrol*|*catvalid*|*catvedge*|*vtsmart*|*vtbond*|*vtedge*|*cat-sdwan-controller*|*cat-sdwan-validator*|*cat-sdwan-vedge*|*viptela-smart*|*viptela-bond*|*viptela-edge*|*veloedge*|*velogw*|*veloorch*|*versafvnf*|*versaana*|*versadir*|*silveredge*|*silverorch*|*/128t*|*[-_]128t*)
+            IS_SDWAN=1
+            VIRTIO_NET_OPTIN=1
+            ;;
+        *c9800cl*)
+            IS_WLC_OR_AP=1
+            IS_C9800CL=1
+            IS_VMXNET3_VIRTIO=1
+            VIRTIO_NET_OPTIN=1
+            ;;
+        *cvapvw*)
+            # cvapvw-6.0-flexdynamic initrd/modules bundle e1000 only (no virtio_net.ko)
+            IS_WLC_OR_AP=1
+            IS_CVAP=1
+            SKIP_VIRTIO_NET=1
+            ;;
+        *cvap*)
+            IS_WLC_OR_AP=1
+            IS_CVAP=1
+            VIRTIO_NET_OPTIN=1
+            ;;
+        *cwificlient*|*wificlient*)
+            IS_WLC_OR_AP=1
+            IS_WIFICLIENT=1
+            VIRTIO_NET_OPTIN=1
+            ;;
+        *wifiap*|*wifista*)
+            IS_WLC_OR_AP=1
+            VIRTIO_NET_OPTIN=1
+            ;;
+        *vwlc*)
+            IS_WLC_OR_AP=1
+            ;;
+        *cat9kv*)
+            IS_CAT9KV=1
+            VIRTIO_NET_OPTIN=1
+            ;;
+        */linux-*|*[-_]linux[-_]*|/linux.y*ml)
+            IS_LINUX_GUEST=1
+            VIRTIO_NET_OPTIN=1
+            ;;
+        *csr1000v*|*iosxrv*|*/xrv-*|*xrv_*|*veos*|*vsrx*|*/vmx[-_0-9.]*|*[-_]vmx[-_0-9.]*|*/vqfxre*|*[-_]vqfxre*|*ubuntu*|*debian*|*alpine*|*centos*|*rhel*|*rocky*|*alma*|*vyos*|*pfsense*|*opnsense*|*ostinato*)
+            VIRTIO_NET_OPTIN=1
+            ;;
+    esac
+}
+
+# Record NIC count and balloon presence consistently for both "-device val" and "-device=val".
+_record_device_val() {
+    local dval="$1"
+    if [[ "$dval" =~ ^(driver=)?(e1000|virtio-net|rtl8139|pcnet|vmxnet3|i8255) ]]; then
+        NIC_COUNT=$((NIC_COUNT + 1))
+    fi
+    if [[ "$dval" == *virtio-balloon* || "$dval" == *id=balloon0* ]]; then
+        HAS_BALLOON=1
+    fi
+}
+
+prev=""
+for arg in "$@"; do
+    arg_lc="${arg,,}"
+    narg=$(_norm_opt "$arg")
+    narg_lc="${narg,,}"
+
+    if [ "$prev" = "-display" ]; then
+        case "$arg_lc" in
+            none|none,*) ;;
+            *) IS_GRAPHICAL=1 ;;
+        esac
+        prev=""
+        continue
+    elif [ "$prev" = "-machine" ] || [ "$prev" = "-M" ]; then
+        MACHINE_SEEN=1
+        [[ "$arg_lc" == *"accel=tcg"* ]] && IS_TCG=1
+        [[ "$arg_lc" =~ (^|,)(type=)?(none|isapc|microvm)(,|$) ]] && MACHINE_NON_PCI=1 && MACHINE_NO_HPET=1
+        prev=""
+        continue
+    elif [ "$prev" = "-usbdevice" ]; then
+        if [ "$arg_lc" = "tablet" ] || [ "$arg_lc" = "usb-tablet" ]; then
+            USES_USBDEVICE_TABLET=1
+        fi
+        prev=""
+        continue
+    elif [ "$prev" = "-device" ]; then
+        _record_device_val "$arg_lc"
+        prev=""
+        continue
+    fi
+    prev=""
+
+    case "$narg_lc" in
+        -display) prev="-display" ;;
+        -display=none|-display=none,*) ;;
+        -display=*) IS_GRAPHICAL=1 ;;
+        -vnc|-vnc=*|-spice|-spice=*) IS_GRAPHICAL=1 ;;
+        -nographic) HAS_NOGRAPHIC=1 ;;
+        -daemonize) HAS_DAEMONIZE=1 ;;
+        -machine|-M) prev="$narg" ;;
+        -machine=*|-M=*)
+            MACHINE_SEEN=1
+            mval="${narg_lc#*=}"
+            [[ "$mval" == *"accel=tcg"* ]] && IS_TCG=1
+            [[ "$mval" =~ (^|,)(type=)?(none|isapc|microvm)(,|$) ]] && MACHINE_NON_PCI=1 && MACHINE_NO_HPET=1
+            ;;
+        -device) prev="-device" ;;
+        -device=*)
+            _record_device_val "${narg_lc#*=}"
+            ;;
+        -usbdevice) prev="-usbdevice" ;;
+        -usbdevice=tablet|-usbdevice=usb-tablet) USES_USBDEVICE_TABLET=1 ;;
+        -usb|*qemu-xhci*|*piix3-usb-uhci*|*piix4-usb-uhci*|*ich9-usb-*|*usb-ehci*|*usb-ohci*)
+            HAS_USB_BUS=1 ;;
+        -audiodev|-audiodev=*|-audio|-audio=*|-soundhw|-soundhw=*) HAS_AUDIO_FLAG=1 ;;
+        -cpu|-cpu=*) HAS_CPU_ARG=1 ;;
+        *lost_tick_policy*) HAS_LOST_TICK=1 ;;
+        *virtio-balloon*|*id=balloon0*) HAS_BALLOON=1 ;;
+    esac
+
+    _classify_token_identity "$arg_lc"
+done
+
+# Non-x86 non-PCI architectures also shouldn't get x86 PCI balloon unless known PCI target
+case "$PROG" in
+    *x86_64*|*i386*|*aarch64*) ;;
+    *) MACHINE_NON_PCI=1 ;;
+esac
+
+# Inspect CWD YAML & qcow2 backing headers when CLI disk paths omit template prefix
+shopt -s nullglob
+for _yf in *.y*ml; do
+    _classify_token_identity "/${_yf}"
+done
+if [ "$IS_VIOS_OR_L2" -eq 0 ] && [ "$IS_WINDOWS" -eq 0 ] && [ "$VIRTIO_NET_OPTIN" -eq 0 ]; then
+    for _qf in virtioa.qcow2 hda.qcow2 sataa.qcow2 scsia.qcow2 ide0.qcow2; do
+        if [ -r "$_qf" ]; then
+            _hdr=$(dd if="$_qf" bs=1024 count=1 2>/dev/null | LC_ALL=C tr -cd '[:print:]' | LC_ALL=C tr '[:upper:]' '[:lower:]')
+            _classify_token_identity "/${_hdr}"
+            [ "$IS_VIOS_OR_L2" -eq 1 ] || [ "$IS_WINDOWS" -eq 1 ] || [ "$VIRTIO_NET_OPTIN" -eq 1 ] && break
+        fi
+    done
+fi
+shopt -u nullglob
+
+if [ "$MACHINE_NON_PCI" -eq 1 ] || [ "$IS_TCG" -eq 1 ] || [ "$IS_WINDOWS" -eq 1 ] || [ "$IS_VIOS_OR_L2" -eq 1 ] || [ "$IS_ASA" -eq 1 ] || [ "$IS_NXOS" -eq 1 ]; then
+    SKIP_BALLOON=1
+fi
+
+if [ "$IS_GRAPHICAL" -eq 1 ]; then
+    NODE_TYPE="graphical"
+else
+    NODE_TYPE="headless"
+fi
+
+_fs_supports_odirect() {
+    local spec="$1" fpath="" dir="" fstype=""
+    if [[ "$spec" =~ (^|,)file=([^,]+) ]]; then
+        fpath="${BASH_REMATCH[2]}"
+    fi
+    [ -z "$fpath" ] && return 1
+    case "$fpath" in
+        nbd:*|rbd:*|iscsi:*|http:*|https:*|gluster:*|sheepdog:*) return 1 ;;
+    esac
+    if [[ "$fpath" == */* ]]; then
+        dir="${fpath%/*}"
+    else
+        dir="."
+    fi
+    while [ -n "$dir" ] && [ ! -e "$dir" ]; do
+        if [[ "$dir" == */* ]]; then
+            dir="${dir%/*}"
+        else
+            dir="."
+            break
+        fi
+    done
+    [ -z "$dir" ] && dir="/"
+    fstype=$(stat -f -c %T "$dir" 2>/dev/null)
+    case "$fstype" in
+        ext2/ext3|xfs|btrfs|f2fs|zfs) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+_transform_drive() {
+    local drv="$1"
+    local dlc="${drv,,}"
+    # Skip cdrom, readonly, pflash (OVMF), floppy, help, or ISO images
+    if [[ "$dlc" == *"media=cdrom"* ]] \
+       || [[ "$dlc" =~ (^|,)readonly(=on|=true|=yes)?(,|$) ]] \
+       || [[ "$dlc" =~ (^|,)if=(pflash|floppy)(,|$) ]] \
+       || [[ "$dlc" =~ (^|,)file=[^,]*\.iso(,|$) ]] \
+       || [[ "$dlc" == "help" || "$dlc" == *"=help"* || "$dlc" == "?" ]]; then
+        printf '%s' "$drv"
+        return
+    fi
+    # For Cisco IOSv / IOSvL2 overlays, enforce cache=writethrough so `write memory`
+    # commits directly through QEMU's userspace block cache to the host page cache,
+    # preventing NVRAM config loss when PNET-GO hard-stops QEMU via node_kill_workspace.
+    if [ "$IS_VIOS_OR_L2" -eq 1 ]; then
+        if [[ "$dlc" == *"cache="* ]]; then
+            drv=$(printf '%s' "$drv" | sed -E 's/(^|,)cache=[^,]+/\1cache=writethrough/gi')
+        else
+            drv="${drv},cache=writethrough"
+        fi
+    elif _fs_supports_odirect "$drv"; then
+        # Bypass Linux host page cache (O_DIRECT) for multi-GB appliances (NX-OSv9k, ISE, Cat9kv,
+        # C9800-CL, C8000v, XRv9k, Windows, etc.) on real disk filesystems. PNetLab's execd passes
+        # explicit cache=writeback on if=virtio and if=scsi drives, so override writeback/writethrough too.
+        if [[ "$dlc" =~ (^|,)cache=(writeback|writethrough)(,|$) ]]; then
+            drv=$(printf '%s' "$drv" | sed -E 's/(^|,)cache=(writeback|writethrough)(,|$)/\1cache=none\3/gi')
+        elif [[ "$dlc" != *"cache="* ]]; then
+            drv="${drv},cache=none"
+        fi
+    fi
+    [[ "$dlc" != *"discard="* ]] && drv="${drv},discard=unmap"
+    if [ "$SUPPORTS_DETECT_ZEROES" -eq 1 ] && [[ "$dlc" != *"detect-zeroes="* ]]; then
+        drv="${drv},detect-zeroes=unmap"
+    fi
+    # QEMU AHCI/SATA (sataa.qcow2 + OVMF-sata.fd on NX-OSv9k) deadlocks under aio=io_uring; limit io_uring to virtio disks
+    if [ "$SUPPORTS_IO_URING" -eq 1 ] && [[ "$dlc" != *"aio="* ]] && [[ "$dlc" =~ (^|,)if=virtio(,|$) ]]; then
+        drv="${drv},aio=io_uring"
+    fi
+    printf '%s' "$drv"
+}
+
+declare -A NETDEV_IS_VIRTIO
+
+_maybe_rewrite_nic() {
+    local dev="$1"
+    local dev_lc="${dev,,}"
+    # Downgrade guard: vios/viosl2/winserver (and SKIP_VIRTIO_NET=1 templates) must
+    # use e1000, never virtio-net-pci.
+    if [ "$SKIP_VIRTIO_NET" -eq 1 ]; then
+        if [[ "$dev_lc" =~ ^(driver=)?virtio-net-pci(,.*)?$ ]]; then
+            local prefix_len=$(( ${#BASH_REMATCH[1]} + 14 ))
+            dev=$(printf '%se1000%s' "${dev:0:${#BASH_REMATCH[1]}}" "${dev:$prefix_len}")
+            dev_lc="${dev,,}"
+        fi
+    # Explicit opt-in upgrade path: only upgrade e1000 (and vmxnet3 on modern Catalyst/IOS-XE
+    # SD-WAN nodes) -> virtio-net-pci for verified virtio-capable appliances.
+    elif [ "$IS_WINDOWS" -eq 0 ] && [ "$VIRTIO_NET_OPTIN" -eq 1 ] && [ "${PNET_DISABLE_VIRTIO_NET:-0}" != "1" ]; then
+        if [[ "$dev" =~ ^(driver=)?(e1000|e1000-82540em)(,.*)?$ ]]; then
+            local prefix_len=$(( ${#BASH_REMATCH[1]} + ${#BASH_REMATCH[2]} ))
+            dev=$(printf '%svirtio-net-pci%s' "${dev:0:${#BASH_REMATCH[1]}}" "${dev:$prefix_len}")
+            dev_lc="${dev,,}"
+        elif [ "$IS_VMXNET3_VIRTIO" -eq 1 ] && [[ "$dev_lc" =~ ^(driver=)?vmxnet3(,.*)?$ ]]; then
+            local prefix_len=$(( ${#BASH_REMATCH[1]} + 7 ))
+            dev=$(printf '%svirtio-net-pci%s' "${dev:0:${#BASH_REMATCH[1]}}" "${dev:$prefix_len}")
+            dev_lc="${dev,,}"
+        fi
+    fi
+    # Disable virtio-net hardware TX checksum / GSO offload so Linux/appliance guests compute
+    # valid software TCP/UDP checksums before frames cross userspace switches (Cat9Kv / IOL).
+    if [[ "$dev_lc" =~ ^(driver=)?virtio-net-pci(,.*)?$ ]] && [[ "$dev_lc" != *"csum="* ]]; then
+        dev="${dev},csum=off,gso=off"
+    fi
+    printf '%s' "$dev"
+}
+
+# Pre-map each netdev ID to whether its resolved frontend NIC is virtio-net*
+prev_dev=""
+for arg in "$@"; do
+    d_spec=""
+    nopt=$(_norm_opt "$arg")
+    if [ "$prev_dev" = "-device" ]; then
+        d_spec="$arg"
+        prev_dev=""
+    elif [ "$nopt" = "-device" ]; then
+        prev_dev="-device"
+        continue
+    elif [[ "$nopt" == -device=* ]]; then
+        d_spec="${nopt#*=}"
+    fi
+    if [ -n "$d_spec" ]; then
+        d_res=$(_maybe_rewrite_nic "$d_spec")
+        d_lc="${d_res,,}"
+        if [[ "$d_lc" =~ (^|,)netdev=([^,]+) ]]; then
+            nid="${BASH_REMATCH[2]}"
+            if [[ "$d_lc" =~ ^(driver=)?virtio-net ]]; then
+                NETDEV_IS_VIRTIO["$nid"]=1
+            else
+                NETDEV_IS_VIRTIO["$nid"]=0
+            fi
+        fi
+    fi
+done
+
+_rewrite_balloon() {
+    local spec="$1"
+    local slc="${spec,,}"
+    if [ "$SUPPORTS_FREE_PAGE_REPORT" -eq 1 ] && [ "$SKIP_BALLOON" -eq 0 ] \
+       && { [ "$IS_ISE" -eq 1 ] || [ "$IS_FTD_OR_FMC" -eq 1 ] || [ "${IS_CAT9KV:-0}" -eq 1 ] || [ "${IS_LINUX_GUEST:-0}" -eq 1 ] || [ "$IS_SDWAN" -eq 1 ] || [ "${IS_WLC_OR_AP:-0}" -eq 1 ]; }; then
+        if [[ "$slc" != *"free-page-reporting="* ]]; then
+            spec="${spec},free-page-reporting=on"
+        fi
+        if [[ "$slc" != *"deflate-on-oom="* ]]; then
+            spec="${spec},deflate-on-oom=on"
+        fi
+    fi
+    printf '%s' "$spec"
+}
+
+_transform_netdev() {
+    local net="$1"
+    local nlc="${net,,}"
+    if [[ "$nlc" =~ (^|,)type=tap(,|$) || "$nlc" == tap,* || "$nlc" == "tap" ]]; then
+        local nid=""
+        [[ "$nlc" =~ (^|,)id=([^,]+) ]] && nid="${BASH_REMATCH[2]}"
+        local allow_vhost=0
+        if [ "$HAS_VHOST_NET" -eq 1 ] && [ -n "$nid" ] && [ "${NETDEV_IS_VIRTIO[$nid]:-0}" = "1" ]; then
+            allow_vhost=1
+        fi
+        # Strip upstream/stale vhost=* on non-virtio NICs so e1000 never spawns unused vhost-* kthreads
+        net=$(printf '%s' "$net" | sed -E 's/,?vhost=[^,]+//gi; s/^,//')
+        if [ "$allow_vhost" -eq 1 ]; then
+            net="${net},vhost=on"
+        fi
+    fi
+    printf '%s' "$net"
+}
+
+_transform_cpu() {
+    local cpu="$1"
+    cpu=$(printf '%s' "$cpu" | sed -E 's/migratable=(on|off)\+/migratable=\1,+/gi; s/,,+/,/g; s/^,//; s/,$//')
+    local clc="${cpu,,}"
+    if [ "$IS_X86" -eq 1 ] && [ "$HAS_KVM" -eq 1 ] && [ "$IS_TCG" -eq 0 ] \
+       && [[ "$clc" != *"help"* ]]; then
+        if [[ "$clc" == "host" || "$clc" == host,* ]] \
+           && [[ "$clc" != *"+invtsc"* && "$clc" != *"invtsc=on"* ]]; then
+            if [[ "$clc" == *"migratable="* ]]; then
+                cpu="${cpu},+invtsc"
+            else
+                cpu="${cpu},+invtsc,migratable=no"
+            fi
+        fi
+        # Ensure Hyper-V enlightenments for any x86 KVM Windows CPU model (host/max/Skylake-Server/EPYC)
+        if [ "${IS_WINDOWS:-0}" -eq 1 ] \
+           && [[ "$clc" != *"hv_time"* && "$clc" != *"hv_relaxed"* ]]; then
+            cpu="${cpu},hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time,hv_vpindex,hv_synic,hv_stimer"
+        fi
+    fi
+    printf '%s' "$cpu"
+}
+
+_transform_smp() {
+    local smp="$1"
+    if [[ "$smp" =~ ^([0-9]+)$ ]]; then
+        local cpus="${BASH_REMATCH[1]}"
+        smp="cpus=${cpus},sockets=1,cores=${cpus},threads=1"
+    elif [[ "$smp" =~ cpus=([0-9]+) ]] && [[ ! "$smp" =~ (sockets|cores|threads|dies|clusters|maxcpus)= ]]; then
+        local cpus="${BASH_REMATCH[1]}"
+        smp="${smp},sockets=1,cores=${cpus},threads=1"
+    fi
+    printf '%s' "$smp"
+}
+
+_transform_ram() {
+    local mem="$1"
+    if [ "$IS_VIOS_OR_L2" -eq 1 ] && [ "$NIC_COUNT" -ge 9 ]; then
+        if [[ "$mem" =~ ^([0-9]+)[mM]?$ ]] && [ "${BASH_REMATCH[1]}" -lt 768 ]; then
+            printf '768'
+            return 0
+        fi
+    elif [ "$IS_NXOS" -eq 1 ] && [ "${PNET_KEEP_NXOS_RAM:-0}" != "1" ]; then
+        if [[ "$mem" =~ ^([0-9]+)[mM]?$ ]] && [ "${BASH_REMATCH[1]}" -ge 6144 ] && [ "${BASH_REMATCH[1]}" -le 10240 ]; then
+            printf '5120'
+            return 0
+        fi
+    elif [ "${IS_CATMANAGER:-0}" -eq 1 ] && [ "${PNET_KEEP_SDWAN_RAM:-0}" != "1" ]; then
+        # Catalyst SD-WAN Manager 20.18+ hits Neo4j Metaspace OOM below 16.0 GiB MemTotal (-m 16384 -> 16004 MiB).
+        # Normalize 16384..32768 MB labs to 24576 MB (saves 8 GB vs 32768 while staying above the 16 GiB JVM tier).
+        if [[ "$mem" =~ ^([0-9]+)[mM]?$ ]] && [ "${BASH_REMATCH[1]}" -ge 16384 ] && [ "${BASH_REMATCH[1]}" -le 32768 ]; then
+            printf '24576'
+            return 0
+        fi
+    elif [ "${IS_CAT8K:-0}" -eq 1 ] && [ "${PNET_KEEP_SDWAN_RAM:-0}" != "1" ]; then
+        # Catalyst 8000v (17.18+) silently hangs after setting the Controller-Managed admin password below 4096 MB.
+        if [[ "$mem" =~ ^([0-9]+)[mM]?$ ]] && [ "${BASH_REMATCH[1]}" -lt 4096 ]; then
+            printf '4096'
+            return 0
+        fi
+    elif [ "$IS_SDWAN_MANAGER" -eq 1 ] && [ "${PNET_KEEP_SDWAN_RAM:-0}" != "1" ]; then
+        if [[ "$mem" =~ ^([0-9]+)[mM]?$ ]] && [ "${BASH_REMATCH[1]}" -gt 16384 ] && [ "${BASH_REMATCH[1]}" -le 32768 ]; then
+            printf '16384'
+            return 0
+        fi
+    elif [ "${IS_C9800CL:-0}" -eq 1 ] && [ "${PNET_KEEP_WLC_RAM:-0}" != "1" ]; then
+        # Catalyst 9800-CL runs cleanly in lab topologies at 4096 MB (saves 4 GB vs 8192 MB stock)
+        if [[ "$mem" =~ ^([0-9]+)[mM]?$ ]] && [ "${BASH_REMATCH[1]}" -ge 6144 ] && [ "${BASH_REMATCH[1]}" -le 8192 ]; then
+            printf '4096'
+            return 0
+        fi
+    elif [ "${IS_CVAP:-0}" -eq 1 ] && [ "${PNET_KEEP_WLC_RAM:-0}" != "1" ]; then
+        if [[ "$mem" =~ ^([0-9]+)[mM]?$ ]] && [ "${BASH_REMATCH[1]}" -eq 2048 ]; then
+            printf '1536'
+            return 0
+        fi
+    elif [ "${IS_WIFICLIENT:-0}" -eq 1 ] && [ "${PNET_KEEP_WLC_RAM:-0}" != "1" ]; then
+        if [[ "$mem" =~ ^([0-9]+)[mM]?$ ]] && [ "${BASH_REMATCH[1]}" -eq 3072 ]; then
+            printf '2048'
+            return 0
+        fi
+    fi
+    printf '%s' "$mem"
+}
+
+# Pass 2: Transform arguments cleanly (preserving option semantics across - and --)
+ARGS=()
+USB_BUS_ENSURED=$HAS_USB_BUS
+while [ $# -gt 0 ]; do
+    nopt=$(_norm_opt "$1")
+    case "$nopt" in
+        -no-hpet)
+            if [ "$SUPPORTS_HPET_PROP" -eq 1 ]; then
+                shift
+            else
+                ARGS+=("$1")
+                shift
+            fi
+            ;;
+        -nodefconfig)
+            if [ "$LEGACY_NODEFCONFIG_REMOVED" -eq 1 ]; then
+                ARGS+=("-no-user-config")
+            else
+                ARGS+=("$1")
+            fi
+            shift
+            ;;
+        -realtime)
+            if [ "$LEGACY_REALTIME_REMOVED" -eq 1 ] && [ $# -ge 2 ]; then
+                if [[ "${2,,}" == *"mlock=on"* ]]; then
+                    ARGS+=("-overcommit" "mem-lock=on")
+                fi
+                shift 2
+            elif [ "$LEGACY_REALTIME_REMOVED" -eq 1 ]; then
+                shift
+            else
+                ARGS+=("$1")
+                shift
+            fi
+            ;;
+        -realtime=*)
+            if [ "$LEGACY_REALTIME_REMOVED" -eq 1 ]; then
+                if [[ "${nopt,,}" == *"mlock=on"* ]]; then
+                    ARGS+=("-overcommit" "mem-lock=on")
+                fi
+            else
+                ARGS+=("$1")
+            fi
+            shift
+            ;;
+        -machine|-M)
+            if [ $# -ge 2 ]; then
+                ARGS+=("$nopt" "$(translate_machine "$2")")
+                shift 2
+            else
+                ARGS+=("$1")
+                shift
+            fi
+            ;;
+        -machine=*|-M=*)
+            FLAG="${nopt%%=*}"
+            VAL="${nopt#*=}"
+            ARGS+=("${FLAG}=$(translate_machine "$VAL")")
+            shift
+            ;;
+        -vga)
+            if [ $# -ge 2 ]; then
+                if [ "$NODE_TYPE" = "headless" ]; then
+                    ARGS+=("-vga" "none")
+                else
+                    ARGS+=("-vga" "$2")
+                fi
+                shift 2
+            else
+                ARGS+=("$1")
+                shift
+            fi
+            ;;
+        -vga=*)
+            if [ "$NODE_TYPE" = "headless" ]; then
+                ARGS+=("-vga=none")
+            else
+                ARGS+=("$1")
+            fi
+            shift
+            ;;
+        -cpu)
+            if [ $# -ge 2 ]; then
+                ARGS+=("-cpu" "$(_transform_cpu "$2")")
+                shift 2
+            else
+                ARGS+=("$1")
+                shift
+            fi
+            ;;
+        -cpu=*)
+            ARGS+=("-cpu=$(_transform_cpu "${nopt#*=}")")
+            shift
+            ;;
+        -smp)
+            if [ $# -ge 2 ]; then
+                ARGS+=("-smp" "$(_transform_smp "$2")")
+                shift 2
+            else
+                ARGS+=("$1")
+                shift
+            fi
+            ;;
+        -smp=*)
+            ARGS+=("-smp=$(_transform_smp "${nopt#*=}")")
+            shift
+            ;;
+        -drive)
+            if [ $# -ge 2 ]; then
+                ARGS+=("-drive" "$(_transform_drive "$2")")
+                shift 2
+            else
+                ARGS+=("$1")
+                shift
+            fi
+            ;;
+        -drive=*)
+            ARGS+=("-drive=$(_transform_drive "${nopt#*=}")")
+            shift
+            ;;
+        -netdev)
+            if [ $# -ge 2 ]; then
+                ARGS+=("-netdev" "$(_transform_netdev "$2")")
+                shift 2
+            else
+                ARGS+=("$1")
+                shift
+            fi
+            ;;
+        -netdev=*)
+            ARGS+=("-netdev=$(_transform_netdev "${nopt#*=}")")
+            shift
+            ;;
+        -m)
+            if [ $# -ge 2 ]; then
+                ARGS+=("-m" "$(_transform_ram "$2")")
+                shift 2
+            else
+                ARGS+=("$1")
+                shift
+            fi
+            ;;
+        -m=*)
+            ARGS+=("-m=$(_transform_ram "${nopt#*=}")")
+            shift
+            ;;
+        -device)
+            if [ $# -ge 2 ]; then
+                dev_lc="${2,,}"
+                if [[ "$dev_lc" == "usb-tablet" || "$dev_lc" == usb-tablet,* ]]; then
+                    if [ "$NODE_TYPE" = "graphical" ]; then
+                        if [ "$USB_BUS_ENSURED" -eq 0 ] && [[ "$dev_lc" != *"bus="* ]]; then
+                            ARGS+=("-usb")
+                            USB_BUS_ENSURED=1
+                        fi
+                        ARGS+=("-device" "$2")
+                    fi
+                elif [ "$SKIP_BALLOON" -eq 1 ] && [[ "$dev_lc" == virtio-balloon* || "$dev_lc" == driver=virtio-balloon* ]]; then
+                    : # Strip unsupported/unneeded virtio-balloon on vios/viosl2/asa/win/tcg
+                elif [[ "$dev_lc" == virtio-balloon* || "$dev_lc" == driver=virtio-balloon* ]]; then
+                    ARGS+=("-device" "$(_rewrite_balloon "$2")")
+                else
+                    ARGS+=("-device" "$(_maybe_rewrite_nic "$2")")
+                fi
+                shift 2
+            else
+                ARGS+=("$1")
+                shift
+            fi
+            ;;
+        -device=*)
+            DEV_VAL="${nopt#*=}"
+            dev_lc="${DEV_VAL,,}"
+            if [[ "$dev_lc" == "usb-tablet" || "$dev_lc" == usb-tablet,* ]]; then
+                if [ "$NODE_TYPE" = "graphical" ]; then
+                    if [ "$USB_BUS_ENSURED" -eq 0 ] && [[ "$dev_lc" != *"bus="* ]]; then
+                        ARGS+=("-usb")
+                        USB_BUS_ENSURED=1
+                    fi
+                    ARGS+=("-device=${DEV_VAL}")
+                fi
+            elif [ "$SKIP_BALLOON" -eq 1 ] && [[ "$dev_lc" == virtio-balloon* || "$dev_lc" == driver=virtio-balloon* ]]; then
+                : # Strip unsupported/unneeded virtio-balloon on vios/viosl2/asa/win/tcg
+            elif [[ "$dev_lc" == virtio-balloon* || "$dev_lc" == driver=virtio-balloon* ]]; then
+                ARGS+=("-device=$(_rewrite_balloon "$DEV_VAL")")
+            else
+                ARGS+=("-device=$(_maybe_rewrite_nic "$DEV_VAL")")
+            fi
+            shift
+            ;;
+        -usbdevice)
+            if [ $# -ge 2 ]; then
+                ud_lc="${2,,}"
+                if [ "$ud_lc" = "tablet" ] || [ "$ud_lc" = "usb-tablet" ]; then
+                    if [ "$NODE_TYPE" = "graphical" ]; then
+                        # Keep -usbdevice tablet directly so QEMU creates an implicit USB bus if absent
+                        ARGS+=("-usbdevice" "$2")
+                    fi
+                else
+                    ARGS+=("-usbdevice" "$2")
+                fi
+                shift 2
+            else
+                ARGS+=("$1")
+                shift
+            fi
+            ;;
+        -usbdevice=*)
+            VAL="${nopt#*=}"
+            ud_lc="${VAL,,}"
+            if [ "$ud_lc" = "tablet" ] || [ "$ud_lc" = "usb-tablet" ]; then
+                if [ "$NODE_TYPE" = "graphical" ]; then
+                    ARGS+=("-usbdevice=${VAL}")
+                fi
+            else
+                ARGS+=("$1")
+            fi
+            shift
+            ;;
+        -usb)
+            if [ "$NODE_TYPE" = "graphical" ] || [ "$USES_USBDEVICE_TABLET" -eq 1 ]; then
+                ARGS+=("-usb")
+            fi
+            shift
+            ;;
+        *)
+            ARGS+=("$1")
+            shift
+            ;;
+    esac
+done
+
+# Pass 3: Inject safe optimization primitives when supported
+if [ "$IS_X86" -eq 1 ]; then
+    if { [ "$IS_ISE" -eq 1 ] || [ "${IS_CAT9KV:-0}" -eq 1 ] || [ "${IS_LINUX_GUEST:-0}" -eq 1 ] || [ "$IS_SDWAN" -eq 1 ] || [ "${IS_WLC_OR_AP:-0}" -eq 1 ]; } && [ "$HAS_CPU_ARG" -eq 0 ] && [ "$HAS_KVM" -eq 1 ] && [ "$IS_TCG" -eq 0 ]; then
+        ARGS+=("-cpu" "host,+invtsc,migratable=no")
+    fi
+    if [ "$MACHINE_SEEN" -eq 0 ] && [ "$SUPPORTS_HPET_PROP" -eq 1 ] && [ "$MACHINE_NO_HPET" -eq 0 ]; then
+        ARGS+=("-machine" "hpet=off")
+    fi
+    if [ "$HAS_LOST_TICK" -eq 0 ] && [ "$HAS_KVM" -eq 1 ] && [ "$IS_TCG" -eq 0 ]; then
+        ARGS+=("-global" "kvm-pit.lost_tick_policy=discard")
+    fi
+fi
+
+if [ "$HAS_BALLOON" -eq 0 ] && [ "$SKIP_BALLOON" -eq 0 ]; then
+    ARGS+=("-device" "$(_rewrite_balloon "virtio-balloon-pci,id=balloon0")")
+fi
+
+if [ "$NODE_TYPE" = "headless" ] && [ "$HAS_NOGRAPHIC" -eq 0 ] && [ "$HAS_DAEMONIZE" -eq 0 ]; then
+    ARGS+=("-nographic")
+fi
+
+# Silence PipeWire client.conf probe errors when callers do not configure QEMU audio
+if [ "$HAS_AUDIO_FLAG" -eq 0 ]; then
+    export PIPEWIRE_DEBUG="${PIPEWIRE_DEBUG:-0}"
+    if [ "$IS_GRAPHICAL" -eq 1 ] && [ "$SUPPORTS_AUDIODEV_NONE" -eq 1 ]; then
+        ARGS+=("-audiodev" "none,id=pnet_snd0")
+    fi
+fi
+
+# Pass 3.5: Self-heal empty pnetlab-execd cidata config.iso for cVAP (Bug 13)
+# pnetlab-execd writes apvirtual.env beside config.iso but leaves config.iso empty (. and .. only).
+if [ -f "$PWD/apvirtual.env" ] && [ -f "$PWD/config.iso" ] && [ -w "$PWD" ]; then
+    _ISO_GEN="$(command -v genisoimage 2>/dev/null || command -v mkisofs 2>/dev/null || true)"
+    _ISO_INFO="$(command -v isoinfo 2>/dev/null || true)"
+    _NEED_CIDATA_REPACK=0
+    if [ -n "$_ISO_GEN" ]; then
+        if [ -n "$_ISO_INFO" ]; then
+            if ! "$_ISO_INFO" -R -l -i "$PWD/config.iso" 2>/dev/null | grep -qi 'apvirtual\.env'; then
+                _NEED_CIDATA_REPACK=1
+            fi
+        elif [ "$(wc -c < "$PWD/config.iso" 2>/dev/null || echo 0)" -le 380000 ]; then
+            _NEED_CIDATA_REPACK=1
+        fi
+    fi
+    if [ "$_NEED_CIDATA_REPACK" -eq 1 ]; then
+        _CIDATA_STAGE="$(mktemp -d "/tmp/.pnet_cvap_cidata.XXXXXX" 2>/dev/null || true)"
+        if [ -n "$_CIDATA_STAGE" ] && [ -d "$_CIDATA_STAGE" ]; then
+            cp -f "$PWD/apvirtual.env" "$_CIDATA_STAGE/apvirtual.env" 2>/dev/null || true
+            if ! grep -q '^WLC_DHCP_OPT43=' "$_CIDATA_STAGE/apvirtual.env" 2>/dev/null; then
+                printf 'WLC_DHCP_OPT43=1\n' >> "$_CIDATA_STAGE/apvirtual.env"
+                if [ -w "$PWD/apvirtual.env" ]; then
+                    cp -f "$_CIDATA_STAGE/apvirtual.env" "$PWD/apvirtual.env" 2>/dev/null || true
+                fi
+            fi
+            _ISO_TMP="$PWD/config.iso.tmp.$$"
+            if "$_ISO_GEN" -quiet -volid cidata -joliet -rock -o "$_ISO_TMP" "$_CIDATA_STAGE/apvirtual.env" >/dev/null 2>&1; then
+                mv -f "$_ISO_TMP" "$PWD/config.iso" 2>/dev/null || rm -f "$_ISO_TMP"
+            else
+                rm -f "$_ISO_TMP"
+            fi
+            rm -rf "$_CIDATA_STAGE"
+        fi
+    fi
+fi
+
+# Pass 4: Execute through ksm_merge_exec only if PR_SET_MEMORY_MERGE is not already inherited
+KSM_WRAPPER="/opt/unetlab/wrappers/ksm_merge_exec"
+if [ -x "$KSM_WRAPPER" ] && [ ! -f /opt/unetlab/wrappers/.ksm_merge_off ]; then
+    if [ -w /run/pnetlab/ksm-burst/trigger ]; then
+        printf '1\n' > /run/pnetlab/ksm-burst/trigger 2>/dev/null || true
+    fi
+    if ! grep -qE '^VmFlags:.*\bmg\b' /proc/self/smaps 2>/dev/null; then
+        exec "$KSM_WRAPPER" "$REAL_BIN" "${ARGS[@]}"
+    fi
+fi
+exec "$REAL_BIN" "${ARGS[@]}"

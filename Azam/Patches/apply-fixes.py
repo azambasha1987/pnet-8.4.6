@@ -1,0 +1,1349 @@
+#!/usr/bin/env python3
+"""apply-fixes.py — Master Hotfix, Web/Binary Patcher & Bundle Engine for PNET-GO.
+Maintained in Azam-Patches/ for personal lab environments.
+
+Usage:
+  python3 Azam-Patches/apply-fixes.py             # Apply bundle + host software patches
+  python3 Azam-Patches/apply-fixes.py --dry-run   # Preview status without modifying files
+  python3 Azam-Patches/apply-fixes.py --check     # Strict verify (exits non-zero if unpatched)
+  python3 Azam-Patches/apply-fixes.py --host-only # Skip repo bundle manifest checks
+  python3 Azam-Patches/apply-fixes.py --rollback  # Rollback bundle and host UI/binary patches
+"""
+
+import email.utils
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import warnings
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
+MANIFEST_PATH = os.path.join(SCRIPT_DIR, "patch-manifest.json")
+
+HOST_PATCH_SCRIPTS = (
+    ("patch-lab-layout.py", "lab layout sync patch"),
+    ("patch-console-names.py", "console tab names patch"),
+    ("patch-canvas-fitview.py", "canvas Fit View centering patch"),
+    ("patch-deco-styles.py", "canvas decoration style preservation patch"),
+    ("patch-network-watcher.py", "Network Watcher UI/ECMP/telemetry patch"),
+    ("patch-protocol-inspector.py", "Protocol Inspector UI/ECMP/IPv6/VLAN patch"),
+    ("patch-topology-overlays.py", "Topology Overlays UI/ECMP/EOS/FRR/IPv6 patch"),
+    ("patch-bgp-waterfall.py", "BGP Waterfall IPv6/EOS/FRR/Confed/UI patch"),
+    ("patch-rack-view.py", "Rack View z-index/Light SVG/per-lab/multi-vendor patch"),
+    ("patch-native-panels.py", "Remaining native panels UI/Validation dual-stack/Captures patch"),
+)
+BIN_PATCH_SCRIPTS = (
+    ("patch-path-validator.py", "path validator patch"),
+    ("patch-export-limits.py", "workspace export limits patch"),
+)
+DOCKER_PATCH_SCRIPTS = (
+    ("patch-netdevops-proxy.py", "NetDevOps code-server proxy/WS patch"),
+)
+
+
+def log(msg, tag="INFO"):
+    colors = {
+        "INFO": "\033[94m[INFO]\033[0m",
+        "FIXED": "\033[92m[UPSTREAM RESOLVED]\033[0m",
+        "RESOLVED": "\033[92m[UPSTREAM RESOLVED]\033[0m",
+        "APPLIED": "\033[93m[APPLIED FIX]\033[0m",
+        "WARN": "\033[91m[WARN]\033[0m",
+        "BACKUP": "\033[96m[BACKUP]\033[0m",
+    }
+    prefix = colors.get(tag, f"[{tag}]")
+    print(f"{prefix} {msg}")
+
+
+def load_manifest():
+    if not os.path.isfile(MANIFEST_PATH):
+        log(f"Manifest not found at {MANIFEST_PATH}", "WARN")
+        sys.exit(1)
+    with open(MANIFEST_PATH, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _atomic_write_text(path, text, mode=0o644):
+    tmp_path = f"{path}.tmp.{os.getpid()}"
+    with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text.replace("\r\n", "\n"))
+    os.chmod(tmp_path, mode)
+    os.replace(tmp_path, path)
+
+
+def find_target_file(glob_pattern):
+    excluded_parts = {"azam-patches", "pnet-azam-patches", "azam-docs", ".git", "__pycache__"}
+
+    def _keep(path):
+        if path.endswith((".orig", ".tmp", ".bak")):
+            return False
+        parts = {p.lower() for p in os.path.normpath(path).split(os.sep)}
+        return not (parts & excluded_parts)
+
+    direct = sorted(p for p in glob.glob(os.path.join(ROOT_DIR, glob_pattern)) if os.path.isfile(p) and _keep(p))
+    if direct:
+        return direct[-1]
+
+    sub = sorted(p for p in glob.glob(os.path.join(ROOT_DIR, "**", glob_pattern), recursive=True) if os.path.isfile(p) and _keep(p))
+    return sub[-1] if sub else None
+
+
+def _bundle_present():
+    if os.path.isdir(os.path.join(ROOT_DIR, "pnetlab-debs")):
+        return True
+    if glob.glob(os.path.join(ROOT_DIR, "install-pnetlab-*-resolute.sh")):
+        return True
+    return False
+
+
+def apply_regex_patch(target_file, patch_info, dry_run=False, check_mode=False):
+    with open(target_file, "r", encoding="utf-8", errors="replace") as f:
+        content = f.read()
+
+    if re.search(patch_info["already_fixed_regex"], content):
+        log(f"{patch_info['id']} on {os.path.basename(target_file)}: Already fixed or present.", "FIXED")
+        return True, False
+
+    find_re = patch_info["find_regex"]
+    if not re.search(find_re, content):
+        log(f"{patch_info['id']} on {os.path.basename(target_file)}: Pattern not matched.", "WARN")
+        return False, True
+
+    if check_mode or dry_run:
+        tag = "WARN" if check_mode else "APPLIED"
+        log(f"{patch_info['id']} on {os.path.basename(target_file)}: Needs fix ({'Check' if check_mode else 'Dry Run'}).", tag)
+        return (False if check_mode else True), True
+
+    backup_file = target_file + ".orig"
+    if not os.path.exists(backup_file):
+        shutil.copy2(target_file, backup_file)
+        log(f"Created backup: {os.path.basename(backup_file)}", "BACKUP")
+
+    replace_str = patch_info["replace_with"].replace("\\n", "\n")
+    new_content = re.sub(find_re, lambda _m: replace_str, content)
+    mode = os.stat(target_file).st_mode & 0o777
+    _atomic_write_text(target_file, new_content, mode or 0o644)
+    log(f"{patch_info['id']} on {os.path.basename(target_file)}: Successfully patched.", "APPLIED")
+    return True, True
+
+
+def apply_overlay_patch(target_file, patch_info, dry_run=False, check_mode=False):
+    source_overlay = os.path.join(SCRIPT_DIR, patch_info["source_overlay"])
+    if not os.path.isfile(source_overlay):
+        log(f"Overlay source not found: {source_overlay}", "WARN")
+        return False, True
+
+    with open(source_overlay, "r", encoding="utf-8", errors="replace") as f:
+        src_norm = f.read().replace("\r\n", "\n").replace("\r", "\n")
+    with open(target_file, "r", encoding="utf-8", errors="replace") as f:
+        cur_norm = f.read().replace("\r\n", "\n").replace("\r", "\n")
+
+    if cur_norm == src_norm:
+        log(f"{patch_info['id']} on {os.path.basename(target_file)}: Synchronized with hardened overlay.", "FIXED")
+        return True, False
+
+    if check_mode or dry_run:
+        log(f"{patch_info['id']} on {os.path.basename(target_file)}: Overlay update needed ({'Check' if check_mode else 'Dry Run'}).", "WARN" if check_mode else "APPLIED")
+        return (False if check_mode else True), True
+
+    backup_file = target_file + ".orig"
+    if not os.path.exists(backup_file):
+        shutil.copy2(target_file, backup_file)
+        log(f"Created backup: {os.path.basename(backup_file)}", "BACKUP")
+
+    mode = os.stat(source_overlay).st_mode & 0o777
+    _atomic_write_text(target_file, src_norm, mode or 0o755)
+    log(f"{patch_info['id']} on {os.path.basename(target_file)}: Updated with hardened overlay.", "APPLIED")
+    return True, True
+
+
+def patch_preserve_static_ip(target_file, patch_info, dry_run=False, check_mode=False):
+    with open(target_file, "r", encoding="utf-8", errors="replace") as f:
+        content = f.read()
+
+    if "Network Introspection: Preserve Static IP if configured on host" in content:
+        log(f"{patch_info['id']} on {os.path.basename(target_file)}: Already preserving static IP configurations.", "FIXED")
+        return True, False
+
+    pattern = r"cat > /etc/network/interfaces <<'IFACES'\n# PNetLab bridges \(OVF-on-boot\)\. eth0 == primary NIC after net\.ifnames=0\..*?bridge_stp off\nIFACES"
+    if not re.search(pattern, content, re.DOTALL):
+        log(f"{patch_info['id']} on {os.path.basename(target_file)}: Vendor interfaces block not matched.", "WARN")
+        return False, True
+
+    if check_mode or dry_run:
+        log(f"{patch_info['id']} on {os.path.basename(target_file)}: Needs static IP preservation patch.", "WARN" if check_mode else "APPLIED")
+        return (False if check_mode else True), True
+
+    backup_file = target_file + ".orig"
+    if not os.path.exists(backup_file):
+        shutil.copy2(target_file, backup_file)
+        log(f"Created backup: {os.path.basename(backup_file)}", "BACKUP")
+
+    replacement = r'''# ── Network Introspection: Preserve Static IP if configured on host ─────────
+_DETECTED_IP=""
+_PREFIX="24"
+_DEF_GW=""
+_DEF_DEV=""
+_DETECTED_DNS=""
+_IS_STATIC=0
+
+while read -r _t1 _t2 _t3 _t4 _t5 _rest; do
+    if [ "$_t1" = "default" ]; then
+        _prev=""
+        for _arg in "$_t1" "$_t2" "$_t3" "$_t4" "$_t5" $_rest; do
+            if [ "$_prev" = "via" ]; then _DEF_GW="$_arg"; fi
+            if [ "$_prev" = "dev" ]; then _DEF_DEV="$_arg"; fi
+            _prev="$_arg"
+        done
+        break
+    fi
+done < <(ip -4 route show default 2>/dev/null || true)
+
+if [ -n "${_DEF_DEV:-}" ]; then
+    _ADDR_LINE=$(ip -4 -o addr show dev "$_DEF_DEV" 2>/dev/null | head -n1 || true)
+    if [ -n "$_ADDR_LINE" ]; then
+        _CIDR=$(echo "$_ADDR_LINE" | awk '{print $4}')
+        _DETECTED_IP="${_CIDR%/*}"
+        _PREFIX="${_CIDR#*/}"
+        if echo "$_ADDR_LINE" | grep -qv "dynamic"; then
+            _IS_STATIC=1
+        fi
+    fi
+fi
+
+# Prefer active netplan YAML (do NOT read stale /etc/netplan.disabled/*.yaml from pre-install snapshots)
+for _np in /etc/netplan/*.yaml; do
+    [ -f "$_np" ] || continue
+    if grep -q "addresses:" "$_np"; then
+        _NP_IP=$(grep -A2 "addresses:" "$_np" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+' | head -n1 || true)
+        if [ -n "$_NP_IP" ]; then
+            _DETECTED_IP="${_NP_IP%/*}"
+            _PREFIX="${_NP_IP#*/}"
+            _IS_STATIC=1
+        fi
+        _NP_GW=$(grep -A3 "routes:" "$_np" 2>/dev/null | grep -oE 'via:[[:space:]]+[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | awk '{print $2}' | head -n1 || true)
+        [ -z "$_NP_GW" ] && _NP_GW=$(grep -oE 'gateway4:[[:space:]]+[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' "$_np" 2>/dev/null | awk '{print $2}' | head -n1 || true)
+        [ -n "$_NP_GW" ] && _DEF_GW="$_NP_GW"
+        _NP_DNS=$(grep -A3 "nameservers:" "$_np" 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | grep -vE '^(127\.0\.0\.53|127\.0\.0\.1)$' | head -n1 || true)
+        [ -n "$_NP_DNS" ] && _DETECTED_DNS="$_NP_DNS"
+    fi
+done
+
+if [ -z "$_DETECTED_DNS" ]; then
+    _DETECTED_DNS=$(grep '^nameserver' /etc/resolv.conf 2>/dev/null | awk '{print $2}' | grep -vE '^(127\.0\.0\.53|127\.0\.0\.1)$' | head -n1 || true)
+    _DETECTED_DNS="${_DETECTED_DNS:-8.8.8.8}"
+fi
+
+cidr2netmask() {
+    local cidr="$((10#${1:-24}))" i
+    [ "$cidr" -lt 0 ] 2>/dev/null && cidr=24
+    [ "$cidr" -gt 32 ] 2>/dev/null && cidr=32
+    local mask=""
+    local full_octets=$((cidr / 8))
+    local partial_octet=$((cidr % 8))
+    for i in 0 1 2 3; do
+        if [ "$i" -lt "$full_octets" ]; then
+            mask="${mask}255"
+        elif [ "$i" -eq "$full_octets" ] && [ "$partial_octet" -gt 0 ]; then
+            mask="${mask}$((256 - (1 << (8 - partial_octet))))"
+        else
+            mask="${mask}0"
+        fi
+        [ "$i" -lt 3 ] && mask="${mask}."
+    done
+    echo "$mask"
+}
+
+_DETECTED_NETMASK=$(cidr2netmask "${_PREFIX:-24}")
+
+if [ "$_IS_STATIC" -eq 1 ] && [ -n "$_DETECTED_IP" ] && [ -n "$_DEF_GW" ]; then
+    cat > /etc/network/interfaces <<IFACES
+# PNetLab bridges (OVF-on-boot). eth0 == primary NIC after net.ifnames=0.
+auto lo
+iface lo inet loopback
+
+iface eth0 inet manual
+
+# Static management bridge (Preserved from host network configuration)
+allow-hotplug pnet0
+iface pnet0 inet static
+    address $_DETECTED_IP
+    netmask $_DETECTED_NETMASK
+    gateway $_DEF_GW
+    dns-nameservers $_DETECTED_DNS
+    pre-up ip link set dev eth0 up
+    bridge_ports eth0
+    bridge_stp off
+IFACES
+else
+    cat > /etc/network/interfaces <<'IFACES'
+# PNetLab bridges (OVF-on-boot). eth0 == primary NIC after net.ifnames=0.
+auto lo
+iface lo inet loopback
+
+iface eth0 inet manual
+
+# Dynamic DHCP management bridge
+allow-hotplug pnet0
+iface pnet0 inet manual
+    up dhcpcd -b pnet0
+    down dhcpcd -k pnet0 || true
+    pre-up ip link set dev eth0 up
+    bridge_ports eth0
+    bridge_stp off
+IFACES
+fi'''
+
+    new_content = re.sub(pattern, lambda _m: replacement, content, flags=re.DOTALL)
+    mode = os.stat(target_file).st_mode & 0o777
+    _atomic_write_text(target_file, new_content, mode or 0o755)
+    log(f"{patch_info['id']} on {os.path.basename(target_file)}: Successfully patched with static IP preservation.", "APPLIED")
+    return True, True
+
+
+def patch_installer_verify_bundle_exclude(target_file, patch_info, dry_run=False, check_mode=False):
+    with open(target_file, "r", encoding="utf-8", errors="replace") as f:
+        content = f.read()
+
+    fname = os.path.basename(target_file)
+    if "verify_bundle()" not in content:
+        log(f"{patch_info['id']} on {fname}: verify_bundle() not present in this installer version.", "FIXED")
+        return True, False
+
+    if "./Azam-Patches/*" in content and "./.git/*" in content:
+        log(f"{patch_info['id']} on {fname}: verify_bundle() already excludes Azam-Patches/Azam-Docs/.git.", "FIXED")
+        return True, False
+
+    odd_orig = 'odd="$(cd "$SCRIPT_DIR" && find . -mindepth 1 ! -type f ! -type d -printf \'%P\\n\' | head -n 1)"'
+    act_orig = 'actual="$(cd "$SCRIPT_DIR" && find . -type f -printf \'%P\\n\' | grep -vxF -e SHA256SUMS -e SHA256SUMS.sig | LC_ALL=C sort)"'
+    if odd_orig not in content or act_orig not in content:
+        log(f"{patch_info['id']} on {fname}: verify_bundle() find commands not matched.", "WARN")
+        return False, True
+
+    if check_mode or dry_run:
+        log(f"{patch_info['id']} on {fname}: Needs verify_bundle() exclusion patch.", "WARN" if check_mode else "APPLIED")
+        return (False if check_mode else True), True
+
+    backup_file = target_file + ".orig"
+    if not os.path.exists(backup_file):
+        shutil.copy2(target_file, backup_file)
+        log(f"Created backup: {os.path.basename(backup_file)}", "BACKUP")
+
+    odd_new = 'odd="$(cd "$SCRIPT_DIR" && find . -mindepth 1 -not -path \'./.git\' -not -path \'./.git/*\' -not -path \'./Azam-Patches\' -not -path \'./Azam-Patches/*\' -not -path \'./Azam-Docs\' -not -path \'./Azam-Docs/*\' ! -type f ! -type d -printf \'%P\\n\' | head -n 1)"'
+    act_new = 'actual="$(cd "$SCRIPT_DIR" && find . -type f -not -path \'./.git/*\' -not -path \'./Azam-Patches/*\' -not -path \'./Azam-Docs/*\' -printf \'%P\\n\' | grep -vxF -e SHA256SUMS -e SHA256SUMS.sig -e .gitignore -e .gitattributes | LC_ALL=C sort)"'
+    new_content = content.replace(odd_orig, odd_new, 1).replace(act_orig, act_new, 1)
+    mode = os.stat(target_file).st_mode & 0o777
+    _atomic_write_text(target_file, new_content, mode or 0o755)
+    log(f"{patch_info['id']} on {fname}: Excluded repo/Azam-Patches/Azam-Docs from verify_bundle().", "APPLIED")
+    return True, True
+
+
+def reconcile_bundle_sha256sums(dry_run=False, check_mode=False):
+    sums_path = os.path.join(ROOT_DIR, "SHA256SUMS")
+    if not os.path.isfile(sums_path):
+        return True
+
+    with open(sums_path, "r", encoding="utf-8", errors="ignore") as f:
+        lines = f.read().splitlines()
+
+    updatable = re.compile(r"^(?:install-pnetlab-.*-resolute\.sh|iol-cmd\.py|pnetlab-debs/(?:Packages|Packages\.gz|Release))$")
+    new_lines = []
+    dirty_updatable = []
+    bad_immutable = []
+
+    for ln in lines:
+        m = re.match(r"^([0-9a-f]{64})  (.+)$", ln)
+        if not m:
+            new_lines.append(ln)
+            continue
+        old_hash, rel = m.group(1), m.group(2)
+        fpath = os.path.join(ROOT_DIR, rel.replace("/", os.sep))
+        if not os.path.isfile(fpath):
+            bad_immutable.append(f"{rel} (missing)")
+            new_lines.append(ln)
+            continue
+        h = hashlib.sha256()
+        with open(fpath, "rb") as fp:
+            while True:
+                b = fp.read(65536)
+                if not b:
+                    break
+                h.update(b)
+        cur_hash = h.hexdigest()
+        if cur_hash != old_hash:
+            if updatable.match(rel):
+                dirty_updatable.append(rel)
+                new_lines.append(f"{cur_hash}  {rel}")
+            else:
+                bad_immutable.append(f"{rel} (hash mismatch)")
+                new_lines.append(ln)
+        else:
+            new_lines.append(ln)
+
+    if bad_immutable:
+        log(f"SHA256SUMS integrity mismatch on immutable bundle file(s): {', '.join(bad_immutable)}", "WARN")
+        return False
+
+    if not dirty_updatable:
+        log("SHA256SUMS bundle checksums: Already synchronized.", "FIXED")
+        return True
+
+    if check_mode or dry_run:
+        log(f"SHA256SUMS needs update for patched file(s): {', '.join(dirty_updatable)}", "WARN" if check_mode else "APPLIED")
+        return False if check_mode else True
+
+    _atomic_write_text(sums_path, "\n".join(new_lines) + "\n", 0o644)
+    log(f"SHA256SUMS updated cleanly for patched file(s): {', '.join(dirty_updatable)}", "APPLIED")
+    return True
+
+
+def _check_bundle_markers(target_file, patch_info, markers, desc):
+    with open(target_file, "r", encoding="utf-8", errors="replace") as f:
+        content = f.read()
+    fname = os.path.basename(target_file)
+    if any(m in content for m in markers):
+        log(f"{patch_info['id']} on {fname}: {desc} hooks present.", "FIXED")
+        return True, False
+    log(f"{patch_info['id']} on {fname}: {desc} hook not found.", "WARN")
+    return False, True
+
+
+def patch_installer_qemu_optimizations(target_file, patch_info, dry_run=False, check_mode=False):
+    with open(target_file, "r", encoding="utf-8", errors="replace") as f:
+        content = f.read()
+    fname = os.path.basename(target_file)
+    if "Azam-Patches/apply-optimizations.sh" in content or "Azam-Patches/apply-fixes.sh" in content:
+        log(f"{patch_info['id']} on {fname}: Optimization hooks already present.", "FIXED")
+        return True, False
+
+    anchor = re.search(r'(^# ── Verification ──|step 14 "Checking the engine database\.\.\."[\s\S]*?fi)', content, re.MULTILINE)
+    if not anchor:
+        log(f"{patch_info['id']} on {fname}: Installer anchor not found.", "WARN")
+        return False, True
+    if check_mode or dry_run:
+        log(f"{patch_info['id']} on {fname}: Needs Azam-Patches/apply-fixes.sh hook.", "WARN" if check_mode else "APPLIED")
+        return (False if check_mode else True), True
+
+    backup_file = target_file + ".orig"
+    if not os.path.exists(backup_file):
+        shutil.copy2(target_file, backup_file)
+
+    hook = '\nif [ -f "$SCRIPT_DIR/Azam-Patches/apply-fixes.sh" ]; then\n    bash "$SCRIPT_DIR/Azam-Patches/apply-fixes.sh" >> "$LOG" 2>&1 || warn "Azam-Patches/apply-fixes.sh reported warnings"\nfi\n'
+    new_content = content[:anchor.start()] + hook + content[anchor.start():]
+    mode = os.stat(target_file).st_mode & 0o777
+    _atomic_write_text(target_file, new_content, mode or 0o755)
+    log(f"{patch_info['id']} on {fname}: Injected Azam-Patches/apply-fixes.sh hook.", "APPLIED")
+    return True, True
+
+
+def reconcile_pnetlab_debs(dry_run=False, check_mode=False):
+    import gzip
+    debs_dir = os.path.join(ROOT_DIR, "pnetlab-debs")
+    pkg_path = os.path.join(debs_dir, "Packages")
+    pkg_gz_path = os.path.join(debs_dir, "Packages.gz")
+    rel_path = os.path.join(debs_dir, "Release")
+
+    if not os.path.isdir(debs_dir) or not os.path.isfile(pkg_path):
+        return True
+
+    with open(pkg_path, "rb") as f:
+        pkg_raw = f.read()
+
+    needs_lf_fix = b"\r" in pkg_raw
+    normalized_pkg = pkg_raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+    needs_gz_sync = False
+    gz_sha256_cur = None
+    if not os.path.isfile(pkg_gz_path):
+        needs_gz_sync = True
+    else:
+        try:
+            with gzip.open(pkg_gz_path, "rb") as f:
+                if f.read() != normalized_pkg:
+                    needs_gz_sync = True
+            with open(pkg_gz_path, "rb") as f:
+                gz_sha256_cur = hashlib.sha256(f.read()).hexdigest()
+        except Exception:
+            needs_gz_sync = True
+
+    p_sha256 = hashlib.sha256(normalized_pkg).hexdigest()
+
+    needs_rel_sync = False
+    existing_headers = []
+    if not os.path.isfile(rel_path):
+        needs_rel_sync = True
+    else:
+        with open(rel_path, "r", encoding="utf-8", errors="ignore") as f:
+            rel_txt = f.read()
+        for ln in rel_txt.splitlines():
+            if ln.startswith(("Origin:", "Label:", "Suite:", "Codename:", "Architectures:", "Components:")):
+                existing_headers.append(ln)
+            elif ln.startswith("MD5Sum:"):
+                break
+        if p_sha256 not in rel_txt or (gz_sha256_cur and gz_sha256_cur not in rel_txt):
+            needs_rel_sync = True
+
+    if not (needs_lf_fix or needs_gz_sync or needs_rel_sync):
+        log("pnetlab-debs repository index and checksums: Already synchronized.", "FIXED")
+        return True
+
+    if check_mode or dry_run:
+        log("pnetlab-debs repository index and checksums: Needs reconciliation.", "WARN" if check_mode else "APPLIED")
+        return False if check_mode else True
+
+    if needs_lf_fix:
+        with open(pkg_path, "wb") as f:
+            f.write(normalized_pkg)
+
+    with gzip.GzipFile(pkg_gz_path, "wb", mtime=0) as f_out:
+        f_out.write(normalized_pkg)
+
+    with open(pkg_gz_path, "rb") as f:
+        gz_bytes = f.read()
+
+    p_len = len(normalized_pkg)
+    gz_len = len(gz_bytes)
+    lines = list(existing_headers) + [
+        f"Date: {email.utils.formatdate(usegmt=True)}",
+        "MD5Sum:",
+        f" {hashlib.md5(normalized_pkg).hexdigest()} {p_len:>16} Packages",
+        f" {hashlib.md5(gz_bytes).hexdigest()} {gz_len:>16} Packages.gz",
+        "SHA1:",
+        f" {hashlib.sha1(normalized_pkg).hexdigest()} {p_len:>16} Packages",
+        f" {hashlib.sha1(gz_bytes).hexdigest()} {gz_len:>16} Packages.gz",
+        "SHA256:",
+        f" {p_sha256} {p_len:>16} Packages",
+        f" {hashlib.sha256(gz_bytes).hexdigest()} {gz_len:>16} Packages.gz",
+        "SHA512:",
+        f" {hashlib.sha512(normalized_pkg).hexdigest()} {p_len:>16} Packages",
+        f" {hashlib.sha512(gz_bytes).hexdigest()} {gz_len:>16} Packages.gz",
+        "",
+    ]
+    with open(rel_path, "wb") as f:
+        f.write("\n".join(lines).encode("utf-8"))
+
+    log("pnetlab-debs repository index and checksums: Normalized to LF and updated Release checksums.", "APPLIED")
+    return True
+
+
+def _is_apache_reverse_proxy():
+    """Return True if Apache is present AND actively proxying to 127.0.0.1:8024/8029."""
+    try:
+        r_act = subprocess.run(["systemctl", "is-active", "apache2"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=5)
+        r_ena = subprocess.run(["systemctl", "is-enabled", "apache2"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=5)
+        apache_present = (r_act.stdout.strip() == "active") or (r_ena.stdout.strip() in ("enabled", "enabled-runtime", "static"))
+    except Exception:
+        apache_present = False
+    if not apache_present:
+        return False
+
+    proxy_re = re.compile(r"(?m)^[ \t]*[^#\s].*(?:127\.0\.0\.1|localhost|\[::1\]):(?:8024|8029)\b")
+    for pat in ("/etc/apache2/sites-enabled/*.conf", "/etc/apache2/conf-enabled/*.conf"):
+        for cfg in glob.glob(pat):
+            try:
+                with open(cfg, "r", encoding="utf-8", errors="ignore") as f:
+                    if proxy_re.search(f.read()):
+                        return True
+            except Exception:
+                pass
+    log("apache2 is active/enabled without a PNetLab loopback ProxyPass (:8024/:8029); Pure Go pnetlab-webd.socket on :80/:443 may hit EADDRINUSE.", "WARN")
+    return False
+
+
+def _run_host_script(script_path, extra_args=None, dry_run=False, check_mode=False):
+    cmd = [sys.executable, script_path]
+    if extra_args:
+        cmd.extend(extra_args)
+    if check_mode:
+        cmd.append("--check")
+    elif dry_run:
+        cmd.append("--dry-run")
+    res = subprocess.run(cmd)
+    if res.returncode != 0:
+        log(f"{os.path.basename(script_path)} exited with code {res.returncode}.", "WARN")
+        return False
+    return True
+
+
+def _is_satellite_role():
+    """Return True when /etc/pnetlab/role.conf configures this node as role = satellite."""
+    role_conf = "/etc/pnetlab/role.conf"
+    if os.path.isfile(role_conf):
+        try:
+            with open(role_conf, "r", encoding="utf-8", errors="ignore") as f:
+                return bool(re.search(r"(?im)^[ \t]*role[ \t]*=[ \t]*satellite\b", f.read()))
+        except Exception:
+            pass
+    return False
+
+
+def _is_pnet_extd_reverse_proxy():
+    """Return True when eve-pnet's local pnet-extd TLS reverse proxy is active."""
+    if os.name != "posix" or not os.path.isfile("/etc/systemd/system/pnet-extd.service"):
+        return False
+    try:
+        r = subprocess.run(["systemctl", "is-active", "--quiet", "pnet-extd"], timeout=5)
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def _reconcile_web_ingress(dry_run=False, check_mode=False):
+    """Reconcile /etc/pnetlab/webd.conf and /etc/systemd/system/pnetlab-webd.socket cleanly."""
+    if not os.path.isdir("/opt/unetlab") or os.name != "posix":
+        return True, False
+
+    need_webd_restart = False
+    ok = True
+    drifted = False
+
+    if _is_satellite_role():
+        try:
+            r_act = subprocess.run(["systemctl", "is-active", "apache2"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=5)
+            r_ena = subprocess.run(["systemctl", "is-enabled", "apache2"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=5)
+            sat_apache = (r_act.stdout.strip() == "active") or (r_ena.stdout.strip() in ("enabled", "enabled-runtime", "static"))
+        except Exception:
+            sat_apache = False
+        if sat_apache:
+            drifted = True
+            if check_mode:
+                log("Unused apache2 service is active/enabled on satellite role (--check failed).", "WARN")
+                ok = False
+            elif dry_run:
+                log("Would disable/stop unused apache2 on satellite role (Dry Run).", "APPLIED")
+            else:
+                subprocess.run(["systemctl", "disable", "--now", "apache2"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                log("Disabled unused apache2 on satellite role; switching pnetlab-webd to Pure Go health listener.", "APPLIED")
+
+    is_apache = _is_apache_reverse_proxy()
+    has_reverse_proxy = is_apache or _is_pnet_extd_reverse_proxy()
+
+    # 1. /etc/pnetlab/webd.conf trust_forwarded policy
+    webd_conf = "/etc/pnetlab/webd.conf"
+    if os.path.isfile(webd_conf):
+        with open(webd_conf, "r", encoding="utf-8", errors="replace") as fp:
+            webd_content = fp.read()
+
+        if has_reverse_proxy:
+            proxy_name = "Apache" if is_apache else "pnet-extd"
+            m_no = re.search(r"(?m)^[ \t]*#?[ \t]*trust_forwarded[ \t]*=[ \t]*no\b", webd_content)
+            if m_no:
+                drifted = True
+                if check_mode:
+                    log(f"trust_forwarded = no in /etc/pnetlab/webd.conf behind {proxy_name} (--check failed).", "WARN")
+                    ok = False
+                elif dry_run:
+                    log("Would enable trust_forwarded = yes in /etc/pnetlab/webd.conf (Dry Run).", "APPLIED")
+                else:
+                    new_webd = re.sub(r"(?m)^[ \t]*#?[ \t]*trust_forwarded[ \t]*=[ \t]*no\b", "trust_forwarded = yes", webd_content)
+                    _atomic_write_text(webd_conf, new_webd, 0o640)
+                    try:
+                        import grp
+                        gid = grp.getgrnam("www-data").gr_gid
+                        os.chown(webd_conf, 0, gid)
+                    except Exception:
+                        pass
+                    need_webd_restart = True
+                    log(f"Enabled trust_forwarded = yes in /etc/pnetlab/webd.conf for {proxy_name} reverse proxy.", "APPLIED")
+        else:
+            m_yes = re.search(r"(?m)^[ \t]*trust_forwarded[ \t]*=[ \t]*yes\b", webd_content)
+            if m_yes:
+                drifted = True
+                if check_mode:
+                    log("trust_forwarded = yes enabled in Pure Go mode without reverse proxy (--check failed).", "WARN")
+                    ok = False
+                elif dry_run:
+                    log("Would disable trust_forwarded = no for Pure Go mode (Dry Run).", "APPLIED")
+                else:
+                    new_webd = re.sub(r"(?m)^[ \t]*trust_forwarded[ \t]*=[ \t]*yes\b", "trust_forwarded = no", webd_content)
+                    _atomic_write_text(webd_conf, new_webd, 0o640)
+                    try:
+                        import grp
+                        gid = grp.getgrnam("www-data").gr_gid
+                        os.chown(webd_conf, 0, gid)
+                    except Exception:
+                        pass
+                    need_webd_restart = True
+                    log("Set trust_forwarded = no in /etc/pnetlab/webd.conf for Pure Go :443 mode (prevents header spoofing).", "APPLIED")
+
+    # 2. pnetlab-webd.socket reconciliation
+    socket_unit = "/etc/systemd/system/pnetlab-webd.socket"
+    pkg_socket_exists = os.path.exists("/lib/systemd/system/pnetlab-webd.socket") or os.path.exists("/usr/lib/systemd/system/pnetlab-webd.socket")
+    if pkg_socket_exists:
+        is_masked = os.path.islink(socket_unit) and os.readlink(socket_unit) == "/dev/null"
+        r_sock_act = subprocess.run(["systemctl", "is-active", "--quiet", "pnetlab-webd.socket"]).returncode == 0
+        r_sock_ena = subprocess.run(["systemctl", "is-enabled", "--quiet", "pnetlab-webd.socket"]).returncode == 0
+
+        if is_apache:
+            desired_sock = (
+                "[Unit]\n"
+                "Description=PNetLab web daemon socket (internal loopback behind Apache)\n\n"
+                "[Socket]\n"
+                "ListenStream=127.0.0.1:8029\n"
+                "NoDelay=true\n"
+                "Service=pnetlab-webd.service\n\n"
+                "[Install]\n"
+                "WantedBy=sockets.target\n"
+            )
+            cur_sock = ""
+            if os.path.isfile(socket_unit) and not is_masked:
+                with open(socket_unit, "r", encoding="utf-8", errors="replace") as fp:
+                    cur_sock = fp.read()
+            if is_masked or cur_sock != desired_sock or not r_sock_act or not r_sock_ena:
+                drifted = True
+                if check_mode:
+                    log("Apache-fronted pnetlab-webd.socket is not configured on 127.0.0.1:8029 or not active (--check failed).", "WARN")
+                    ok = False
+                elif dry_run:
+                    log("Would configure and enable pnetlab-webd.socket on 127.0.0.1:8029 (Dry Run).", "APPLIED")
+                else:
+                    subprocess.run(["systemctl", "stop", "pnetlab-webd.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    subprocess.run(["systemctl", "unmask", "pnetlab-webd.socket"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    if os.path.islink(socket_unit):
+                        os.remove(socket_unit)
+                    os.makedirs("/etc/systemd/system", exist_ok=True)
+                    _atomic_write_text(socket_unit, desired_sock, 0o644)
+                    subprocess.run(["systemctl", "daemon-reload"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    subprocess.run(["systemctl", "reset-failed", "pnetlab-webd.socket"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    r1 = subprocess.run(["systemctl", "enable", "pnetlab-webd.socket"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    r2 = subprocess.run(["systemctl", "restart", "pnetlab-webd.socket"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    r3 = subprocess.run(["systemctl", "start", "pnetlab-webd.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    if r1.returncode != 0 or r2.returncode != 0 or r3.returncode != 0:
+                        log("Failed to reload/restart Apache-mode pnetlab-webd.socket.", "WARN")
+                        ok = False
+                    else:
+                        log("Configured loopback listener (127.0.0.1:8029) for Apache-fronted pnetlab-webd.socket.", "APPLIED")
+                    need_webd_restart = False
+        else:
+            stale_override = is_masked
+            if os.path.isfile(socket_unit) and not is_masked:
+                with open(socket_unit, "r", encoding="utf-8", errors="replace") as fp:
+                    if "127.0.0.1:8029" in fp.read():
+                        stale_override = True
+            if stale_override or not r_sock_act or not r_sock_ena:
+                drifted = True
+                if check_mode:
+                    log("Pure Go pnetlab-webd.socket is stale/masked or inactive (--check failed).", "WARN")
+                    ok = False
+                elif dry_run:
+                    log("Would restore/enable Pure Go :443/:80 pnetlab-webd.socket (Dry Run).", "APPLIED")
+                else:
+                    subprocess.run(["systemctl", "stop", "pnetlab-webd.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    if os.path.lexists(socket_unit):
+                        if is_masked:
+                            subprocess.run(["systemctl", "unmask", "pnetlab-webd.socket"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        if os.path.lexists(socket_unit):
+                            os.remove(socket_unit)
+                    subprocess.run(["systemctl", "daemon-reload"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    subprocess.run(["systemctl", "reset-failed", "pnetlab-webd.socket"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    r1 = subprocess.run(["systemctl", "enable", "pnetlab-webd.socket"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    r2 = subprocess.run(["systemctl", "restart", "pnetlab-webd.socket"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    r3 = subprocess.run(["systemctl", "start", "pnetlab-webd.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    if r1.returncode != 0 or r2.returncode != 0 or r3.returncode != 0:
+                        log("Failed to restore/start Pure Go pnetlab-webd.socket.", "WARN")
+                        ok = False
+                    else:
+                        log("Activated native Pure Go :443/:80 pnetlab-webd.socket cleanly.", "APPLIED")
+                    need_webd_restart = False
+
+    if need_webd_restart and not dry_run and not check_mode:
+        subprocess.run(["systemctl", "restart", "pnetlab-webd.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    return ok, drifted
+
+
+def _apply_host_app_hardening(dry_run=False, check_mode=False):
+    if not os.path.isdir("/opt/unetlab") or os.name != "posix":
+        return True, 0, 0
+
+    ok_count = 0
+    fail_count = 0
+
+    # 1. Clean stale unsafe overlay copy in /opt/unetlab/scripts/config_docker.py if not dpkg-owned
+    dead_docker_script = "/opt/unetlab/scripts/config_docker.py"
+    if os.path.isfile(dead_docker_script):
+        own = subprocess.run(["dpkg-query", "-S", dead_docker_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if own.returncode != 0:
+            if check_mode or dry_run:
+                log(f"Obsolete unowned overlay exists at {dead_docker_script}.", "WARN" if check_mode else "INFO")
+                if check_mode:
+                    fail_count += 1
+            else:
+                os.remove(dead_docker_script)
+                if os.path.isfile(dead_docker_script + ".orig"):
+                    os.remove(dead_docker_script + ".orig")
+                log(f"Removed obsolete unused overlay {dead_docker_script} (upstream uses /opt/unetlab/config_scripts/config_docker.py).", "APPLIED")
+
+    # 2. Auxiliary scripts shebangs (pnet_bgpparse.py etc.)
+    scripts_dir = "/opt/unetlab/scripts"
+    if os.path.isdir(scripts_dir):
+        for script_name in ("pnet_bgpparse.py", "pnet_enginedb.py", "pnet_protodecode.py", "pnet_validation_transport.py"):
+            sp = os.path.join(scripts_dir, script_name)
+            if os.path.isfile(sp):
+                with open(sp, "r", encoding="utf-8", errors="replace") as fp:
+                    s_content = fp.read()
+                if not s_content.startswith("#!"):
+                    if check_mode:
+                        log(f"{sp} missing python3 shebang (--check failed).", "WARN")
+                        fail_count += 1
+                    elif dry_run:
+                        log(f"Would add python3 shebang to {sp} (Dry Run).", "APPLIED")
+                        ok_count += 1
+                    else:
+                        _atomic_write_text(sp, "#!/usr/bin/env python3\n" + s_content, 0o755)
+                        log(f"Added python3 shebang to {sp}.", "APPLIED")
+                        ok_count += 1
+
+    # 3. Cluster SSH ED25519 keypair
+    ssh_dir = "/root/.ssh"
+    key_file = os.path.join(ssh_dir, "id_ed25519")
+    if not os.path.exists(key_file):
+        if check_mode:
+            log(f"Missing {key_file} (--check failed).", "WARN")
+            fail_count += 1
+        elif not dry_run:
+            os.makedirs(ssh_dir, mode=0o700, exist_ok=True)
+            subprocess.run(["ssh-keygen", "-t", "ed25519", "-N", "", "-f", key_file], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if os.path.exists(key_file):
+                os.chmod(key_file, 0o600)
+                log("Generated node cluster ED25519 SSH keypair.", "APPLIED")
+                ok_count += 1
+
+    # 4. Guard legacy cgroup v1 release_agent writes in /opt/ovf/ovfstartup.sh (fail on cgroup v2)
+    ovf_script = "/opt/ovf/ovfstartup.sh"
+    if os.path.isfile(ovf_script):
+        with open(ovf_script, "r", encoding="utf-8", errors="replace") as fp:
+            ovf_content = fp.read()
+        ovf_cpu_re = re.compile(r'(?m)^echo "/opt/unetlab/scripts/remove-empty-cpu-cgroup\.sh" > /sys/fs/cgroup/cpu/release_agent[ \t]*$')
+        ovf_mem_re = re.compile(r'(?m)^echo "/opt/unetlab/scripts/remove-empty-memory-cgroup\.sh" > /?sys/fs/cgroup/memory/release_agent[ \t]*$')
+        if ovf_cpu_re.search(ovf_content) or ovf_mem_re.search(ovf_content):
+            if check_mode:
+                log(f"{ovf_script} has unguarded cgroup v1 release_agent writes (--check failed).", "WARN")
+                fail_count += 1
+            elif dry_run:
+                log(f"Would guard cgroup v1 release_agent writes in {ovf_script} (Dry Run).", "APPLIED")
+                ok_count += 1
+            else:
+                ovf_backup = ovf_script + ".orig"
+                if not os.path.exists(ovf_backup):
+                    shutil.copy2(ovf_script, ovf_backup)
+                new_ovf = ovf_cpu_re.sub(
+                    '[ -w /sys/fs/cgroup/cpu/release_agent ] && echo "/opt/unetlab/scripts/remove-empty-cpu-cgroup.sh" > /sys/fs/cgroup/cpu/release_agent || true',
+                    ovf_content,
+                )
+                new_ovf = ovf_mem_re.sub(
+                    '[ -w /sys/fs/cgroup/memory/release_agent ] && echo "/opt/unetlab/scripts/remove-empty-memory-cgroup.sh" > /sys/fs/cgroup/memory/release_agent || true',
+                    new_ovf,
+                )
+                _atomic_write_text(ovf_script, new_ovf, 0o755)
+                log(f"Guarded cgroup v1 release_agent writes in {ovf_script}.", "APPLIED")
+                ok_count += 1
+
+    # 9. Wire pnet-satellite-join to flock-serializing /usr/local/sbin/pnet-rrsync wrapper and post-join self-heal
+    sat_join = "/opt/unetlab/scripts/pnet-satellite-join"
+    if os.path.isfile(sat_join):
+        with open(sat_join, "r", encoding="utf-8", errors="replace") as fp:
+            sj_content = fp.read()
+        need_rrsync = bool(re.search(r'(?m)^RRSYNC\s*=\s*"/usr/bin/rrsync"', sj_content))
+        webd_re = re.compile(r'(?m)^([ \t]*)subprocess\.run\(\["systemctl", "restart", "pnetlab-webd"\]\)[ \t]*$')
+        need_selfheal = ("pnet-azam-selfheal" not in sj_content) and bool(webd_re.search(sj_content))
+        if need_rrsync or need_selfheal:
+            if check_mode:
+                if need_rrsync:
+                    log(f"{sat_join} still references non-blocking /usr/bin/rrsync (--check failed).", "WARN")
+                if need_selfheal:
+                    log(f"{sat_join} missing post-join pnet-azam-selfheal --force hook (--check failed).", "WARN")
+                fail_count += 1
+            elif dry_run:
+                log(f"Would harden {sat_join} (rrsync={need_rrsync}, selfheal={need_selfheal}) (Dry Run).", "APPLIED")
+                ok_count += 1
+            else:
+                sj_backup = sat_join + ".orig"
+                if not os.path.exists(sj_backup):
+                    shutil.copy2(sat_join, sj_backup)
+                new_sj = sj_content
+                if need_rrsync:
+                    new_sj = re.sub(
+                        r'(?m)^RRSYNC\s*=\s*"/usr/bin/rrsync"',
+                        'RRSYNC = "/usr/local/sbin/pnet-rrsync"',
+                        new_sj,
+                    )
+                if need_selfheal:
+                    new_sj = webd_re.sub(
+                        lambda m: (
+                            f'{m.group(0)}\n'
+                            f'{m.group(1)}if os.path.isfile("/usr/local/sbin/pnet-azam-selfheal"):\n'
+                            f'{m.group(1)}    subprocess.run(["/usr/local/sbin/pnet-azam-selfheal", "--force"], check=False)'
+                        ),
+                        new_sj,
+                        count=1,
+                    )
+                _atomic_write_text(sat_join, new_sj, 0o755)
+                log(f"Hardened {sat_join} (rrsync={need_rrsync}, post-join selfheal={need_selfheal}).", "APPLIED")
+                ok_count += 1
+
+    # 10. Harden all /opt/unetlab/config_scripts/config_*.py against 100% CPU pexpect.EOF spin loops
+    cfg_dir = "/opt/unetlab/config_scripts"
+    if os.path.isdir(cfg_dir):
+        patched_cfgs = []
+        dirty_cfgs = []
+        for cfg_path in sorted(glob.glob(os.path.join(cfg_dir, "config_*.py"))):
+            try:
+                with open(cfg_path, "r", encoding="utf-8", errors="ignore") as fp:
+                    src = fp.read()
+            except OSError:
+                continue
+            if "pexpect" not in src:
+                continue
+            lines = src.splitlines(keepends=True)
+            out_lines = []
+            idx = 0
+            changed_this = False
+            has_time_mod = bool(re.search(r"\btime\b", src))
+            while idx < len(lines):
+                line = lines[idx]
+                m_w = re.match(r"^([ \t]*)while[ \t]+([A-Za-z_]\w*)[ \t]*==[ \t]*-1[ \t]*:[ \t]*\r?\n?$", line)
+                if not m_w:
+                    out_lines.append(line)
+                    idx += 1
+                    continue
+                w_indent = len(m_w.group(1).expandtabs(4))
+                var_name = m_w.group(2)
+                j = idx + 1
+                block_text = []
+                exc_idx = None
+                assign_idx = None
+                while j < len(lines):
+                    cur = lines[j]
+                    stripped = cur.strip()
+                    if stripped and not stripped.startswith("#"):
+                        cur_indent = len(cur[:len(cur) - len(cur.lstrip(" \t"))].expandtabs(4))
+                        if cur_indent <= w_indent:
+                            break
+                    m_exc = re.match(r"^([ \t]*)except[ \t]*:[ \t]*(?:#.*)?\r?\n?$", cur)
+                    if m_exc and j + 1 < len(lines):
+                        nxt = lines[j + 1]
+                        m_ass = re.match(rf"^([ \t]*){re.escape(var_name)}[ \t]*=[ \t]*-1[ \t]*(?:#.*)?\r?\n?$", nxt)
+                        if m_ass:
+                            exc_idx = j
+                            assign_idx = j + 1
+                            break
+                    block_text.append(cur)
+                    j += 1
+
+                if exc_idx is not None and "pexpect.EOF" not in "".join(block_text):
+                    m_obj = re.search(r"([A-Za-z_]\w*)\.(?:expect|send)", "".join(block_text))
+                    h_obj = m_obj.group(1) if m_obj else "handler"
+                    e_ind = re.match(r"^([ \t]*)", lines[exc_idx]).group(1)
+                    a_ind = re.match(r"^([ \t]*)", lines[assign_idx]).group(1)
+                    sleep_line = f"{a_ind}time.sleep(0.2)\n" if has_time_mod else ""
+                    repl_block = (
+                        f"{e_ind}except pexpect.EOF:\n"
+                        f"{a_ind}return False\n"
+                        f"{e_ind}except Exception:\n"
+                        f"{a_ind}if not {h_obj}.isalive():\n"
+                        f"{a_ind}    return False\n"
+                        f"{a_ind}{var_name} = -1\n"
+                        f"{sleep_line}"
+                    )
+                    out_lines.append(line)
+                    out_lines.extend(block_text)
+                    out_lines.append(repl_block)
+                    idx = assign_idx + 1
+                    changed_this = True
+                else:
+                    out_lines.append(line)
+                    idx += 1
+
+            if changed_this:
+                new_src = "".join(out_lines)
+                try:
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("ignore", SyntaxWarning)
+                        compile(new_src, cfg_path, "exec")
+                except SyntaxError as se:
+                    log(f"Skipping config script harden due to syntax guard in {cfg_path}: {se}", "WARN")
+                    fail_count += 1
+                    continue
+                if check_mode or dry_run:
+                    dirty_cfgs.append(os.path.basename(cfg_path))
+                else:
+                    mode = os.stat(cfg_path).st_mode & 0o777
+                    _atomic_write_text(cfg_path, new_src, mode or 0o755)
+                    patched_cfgs.append(os.path.basename(cfg_path))
+
+        if dirty_cfgs:
+            msg = f"{len(dirty_cfgs)} config_*.py script(s) still contain unbounded EOF spin loops ({', '.join(dirty_cfgs[:5])})"
+            if check_mode:
+                log(f"{msg} (--check failed).", "WARN")
+                fail_count += 1
+            else:
+                log(f"Would harden {msg} (Dry Run).", "APPLIED")
+                ok_count += 1
+        elif patched_cfgs:
+            log(f"Hardened {len(patched_cfgs)} upstream config_*.py script(s) against pexpect.EOF CPU spin.", "APPLIED")
+            ok_count += 1
+        else:
+            ok_count += 1
+
+        # 11. Enforce overlay parity for hardened config_* scripts (Bug 17: config_cat9kv.py, config_asav.py, etc.)
+        overlay_dir = os.path.join(SCRIPT_DIR, "overlays")
+        managed_cfg_overlays = (
+            "config_vios.py", "config_viosl2.py", "config_asav.py",
+            "config_vtedge.py", "config_c8000vcm.py", "config_csr1000v.py", "config_cat9kv.py",
+        )
+        drifted_overlays = []
+        synced_overlays = []
+        for ov_name in managed_cfg_overlays:
+            src_ov = os.path.join(overlay_dir, ov_name)
+            dst_ov = os.path.join(cfg_dir, ov_name)
+            if not os.path.isfile(src_ov):
+                continue
+            src_bytes = open(src_ov, "rb").read()
+            dst_bytes = open(dst_ov, "rb").read() if os.path.isfile(dst_ov) else b""
+            if src_bytes != dst_bytes:
+                if check_mode or dry_run:
+                    drifted_overlays.append(ov_name)
+                else:
+                    shutil.copy2(src_ov, dst_ov + f".tmp.{os.getpid()}")
+                    os.chmod(dst_ov + f".tmp.{os.getpid()}", 0o755)
+                    os.replace(dst_ov + f".tmp.{os.getpid()}", dst_ov)
+                    synced_overlays.append(ov_name)
+        if drifted_overlays:
+            msg = f"Config script overlay drift detected ({', '.join(drifted_overlays)})"
+            if check_mode:
+                log(f"{msg} (--check failed).", "WARN")
+                fail_count += 1
+            else:
+                log(f"Would sync {msg} (Dry Run).", "APPLIED")
+                ok_count += 1
+        elif synced_overlays:
+            log(f"Synchronized config script overlay(s): {', '.join(synced_overlays)}.", "APPLIED")
+            ok_count += 1
+        else:
+            ok_count += 1
+
+    # 12. Harden pnet-imgsync.sh Docker transfer against Satellite /opt/unetlab 0700 wipeout (Bug 21)
+    imgsync_path = "/opt/unetlab/scripts/pnet-imgsync.sh"
+    if os.path.isfile(imgsync_path):
+        is_src = open(imgsync_path, "r", encoding="utf-8", errors="replace").read()
+        old_rsync_snippet = '( cd "$STAGE" && rsync -a -R -e "$SSHOPT" --info=progress2 "./$DST_REL" "root@${SAT}:." 2>&1 )'
+        if old_rsync_snippet in is_src:
+            if check_mode:
+                log(f"{imgsync_path} missing 0755 stage chmod / --no-perms guard (Bug 21 --check failed).", "WARN")
+                fail_count += 1
+            elif dry_run:
+                log(f"Would harden {imgsync_path} Docker transfer permissions (Dry Run).", "APPLIED")
+                ok_count += 1
+            else:
+                if not os.path.exists(imgsync_path + ".orig"):
+                    shutil.copy2(imgsync_path, imgsync_path + ".orig")
+                new_is = is_src.replace(
+                    old_rsync_snippet,
+                    'chmod 0755 "$STAGE" "$STAGE/addons" "$STAGE/addons/docker" && chmod 0644 "$STAGE/$DST_REL"\n'
+                    '        ( cd "$STAGE" && rsync -a -R --chmod=D0755,F0644 -e "$SSHOPT" --info=progress2 "$DST_REL" "root@${SAT}:." 2>&1 )',
+                )
+                _atomic_write_text(imgsync_path, new_is, 0o755)
+                log(f"Hardened {imgsync_path} Docker sync against Satellite 0700 regression.", "APPLIED")
+                ok_count += 1
+        else:
+            ok_count += 1
+
+    # 13. Fix docker_image_watcher.sh legacy `chown pnet:pnet` -> `root:www-data` (Bug 22)
+    watcher_path = "/opt/unetlab/config_scripts/docker_image_watcher.sh"
+    if os.path.isfile(watcher_path):
+        w_src = open(watcher_path, "r", encoding="utf-8", errors="replace").read()
+        if "chown -R pnet:pnet" in w_src:
+            if check_mode:
+                log(f"{watcher_path} still references nonexistent pnet:pnet user (Bug 22 --check failed).", "WARN")
+                fail_count += 1
+            elif dry_run:
+                log(f"Would fix pnet:pnet ownership in {watcher_path} (Dry Run).", "APPLIED")
+                ok_count += 1
+            else:
+                if not os.path.exists(watcher_path + ".orig"):
+                    shutil.copy2(watcher_path, watcher_path + ".orig")
+                new_w = w_src.replace(
+                    "chown -R pnet:pnet \"$dirpath/\" 2>/dev/null || true",
+                    "chown -R root:www-data \"$dirpath/\" 2>/dev/null || true; chmod 0755 \"$dirpath/\" 2>/dev/null || true",
+                )
+                new_w = new_w.replace(
+                    "chown -R pnet:pnet \"$dirpath/\"",
+                    "chown -R root:www-data \"$dirpath/\" 2>/dev/null || true; chmod 0755 \"$dirpath/\" 2>/dev/null || true",
+                )
+                _atomic_write_text(watcher_path, new_w, 0o755)
+                subprocess.run(["systemctl", "try-restart", "pnetlab-docker-image-watcher.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                log(f"Updated {watcher_path} to use root:www-data instead of nonexistent pnet:pnet.", "APPLIED")
+                ok_count += 1
+        else:
+            if not dry_run and not check_mode and shutil.which("systemctl"):
+                try:
+                    w_mtime = os.path.getmtime(watcher_path)
+                    ts_out = subprocess.check_output(
+                        ["systemctl", "show", "-p", "ActiveEnterTimestampMonotonic", "--value", "pnetlab-docker-image-watcher.service"],
+                        stderr=subprocess.DEVNULL, text=True, timeout=5
+                    ).strip()
+                    mono_ns = subprocess.check_output(["date", "+%s%N"], text=True, timeout=5).strip()
+                    # Compare wall clock ActiveEnterTimestamp via Python
+                    wt_out = subprocess.check_output(
+                        ["systemctl", "show", "-p", "ActiveEnterTimestamp", "--value", "pnetlab-docker-image-watcher.service"],
+                        stderr=subprocess.DEVNULL, text=True, timeout=5
+                    ).strip()
+                    if wt_out:
+                        svc_ts = float(subprocess.check_output(["date", "-d", wt_out, "+%s"], text=True, timeout=5).strip())
+                        if svc_ts < w_mtime:
+                            subprocess.run(["systemctl", "try-restart", "pnetlab-docker-image-watcher.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                except Exception:
+                    pass
+            ok_count += 1
+
+    # 14. Fix Cat9Kv Doppler XML <port_count> mismatch with `seq 1 25` (Bug 28)
+    cat9k_prep_fixed = 0
+    cat9k_prep_dirty = []
+    for c9_name in ("prep_cat9kvuadp.sh", "init_cat9kvuadp.sh", "prep_cat9kvq200.sh", "init_cat9kv.sh"):
+        c9_p = os.path.join("/opt/unetlab/config_scripts", c9_name)
+        if not os.path.isfile(c9_p):
+            continue
+        c9_src = open(c9_p, "r", encoding="utf-8", errors="replace").read()
+        if "$(seq 1 25)" in c9_src and re.search(r"<port_count>(?:8|24)</port_count>", c9_src):
+            if check_mode or dry_run:
+                cat9k_prep_dirty.append(c9_name)
+            else:
+                if not os.path.exists(c9_p + ".orig"):
+                    shutil.copy2(c9_p, c9_p + ".orig")
+                new_c9 = re.sub(r"<port_count>(?:8|24)</port_count>", "<port_count>25</port_count>", c9_src)
+                _atomic_write_text(c9_p, new_c9, 0o755)
+                cat9k_prep_fixed += 1
+    if cat9k_prep_dirty:
+        msg = f"Cat9Kv Doppler XML <port_count> mismatch in {', '.join(cat9k_prep_dirty)}"
+        if check_mode:
+            log(f"{msg} (Bug 28 --check failed).", "WARN")
+            fail_count += 1
+        else:
+            log(f"Would fix {msg} (Dry Run).", "APPLIED")
+            ok_count += 1
+    elif cat9k_prep_fixed:
+        log(f"Fixed Doppler XML <port_count>25</port_count> in {cat9k_prep_fixed} Cat9Kv script(s).", "APPLIED")
+        ok_count += 1
+    else:
+        ok_count += 1
+
+    # 15. Fix fix_iol_nvram.sh & recover_iol_nvram.sh 8.4.1 path handling (Bug 31)
+    fix_iol_script = (
+        "#!/bin/bash\n"
+        "# Hardened by Azam-Patches (Bug 31): supports 8.4.1 /opt/unetlab/tmp/<session>/<node_session>/nvram_%05d\n"
+        "# as well as legacy /opt/unetlab/tmp/<pod>/<uuid>/<node_id>/nvram_%05d.\n"
+        "if [ ${#} -ne 1 ]; then\n"
+        "    echo 'ERROR: Must need a NVRAM file as argument.'\n"
+        "    exit 1\n"
+        "fi\n"
+        "if ! printf '%s\\n' \"$1\" | grep -qE '^/opt/unetlab/tmp/([0-9]+/[0-9]+|[0-9]+/[0-9a-f-]{36}/[0-9]+)/nvram_[0-9]{5}$'; then\n"
+        "    echo 'ERROR: File is not valid.'\n"
+        "    exit 2\n"
+        "fi\n"
+        "if [ ! -f \"$1\" ]; then\n"
+        "    echo 'ERROR: File does not exist.'\n"
+        "    exit 3\n"
+        "fi\n"
+        "NVRAM_FILE=$(basename -- \"$1\")\n"
+        "NVRAM_ID=$((10#${NVRAM_FILE#nvram_}))\n"
+        "NODE_DIR=$(dirname -- \"$1\")\n"
+        "NODE_ID=$(basename -- \"$NODE_DIR\")\n"
+        "if [ \"$NODE_ID\" -ne \"$NVRAM_ID\" ] 2>/dev/null; then\n"
+        "    mv -f -- \"$1\" \"${NODE_DIR}/nvram_$(printf '%05d' \"$NODE_ID\")\"\n"
+        "fi\n"
+        "exit 0\n"
+    )
+    rec_iol_script = (
+        "#!/bin/bash\n"
+        "# Hardened by Azam-Patches (Bug 31): supports 8.4.1 numeric session paths and legacy UUID paths.\n"
+        "LIST=$(find /opt/unetlab/tmp -name 'nvram_[0-9]*' 2>/dev/null)\n"
+        "for NVRAM in $LIST; do\n"
+        "    [ -f \"$NVRAM\" ] || continue\n"
+        "    NVRAM_FILE=$(basename -- \"$NVRAM\")\n"
+        "    case \"$NVRAM_FILE\" in\n"
+        "        nvram_[0-9][0-9][0-9][0-9][0-9]) ;;\n"
+        "        *) continue ;;\n"
+        "    esac\n"
+        "    NODE_DIR=$(dirname -- \"$NVRAM\")\n"
+        "    NODE_ID=$(basename -- \"$NODE_DIR\")\n"
+        "    NVRAM_ID=$((10#${NVRAM_FILE#nvram_}))\n"
+        "    if printf '%s\\n' \"$NVRAM\" | grep -qE '^/opt/unetlab/tmp/[0-9]+/[0-9]+/nvram_[0-9]{5}$'; then\n"
+        "        NEW_ID=\"$NODE_ID\"\n"
+        "    elif printf '%s\\n' \"$NVRAM\" | grep -qE '^/opt/unetlab/tmp/[0-9]+/[0-9a-f-]{36}/[0-9]+/nvram_[0-9]{5}$'; then\n"
+        "        POD_DIR=$(basename -- \"$(dirname -- \"$NODE_DIR\")\")\n"
+        "        NEW_ID=$(( (NODE_ID << 4) + POD_DIR ))\n"
+        "    else\n"
+        "        continue\n"
+        "    fi\n"
+        "    if [ \"$NVRAM_ID\" -ne \"$NEW_ID\" ] 2>/dev/null; then\n"
+        "        mv -f -- \"$NVRAM\" \"${NODE_DIR}/nvram_$(printf '%05d' \"$NEW_ID\")\"\n"
+        "    fi\n"
+        "done\n"
+        "exit 0\n"
+    )
+    for iol_sp, iol_desired in (
+        ("/opt/unetlab/scripts/fix_iol_nvram.sh", fix_iol_script),
+        ("/opt/unetlab/scripts/recover_iol_nvram.sh", rec_iol_script),
+    ):
+        if os.path.isfile(iol_sp):
+            cur_iol = open(iol_sp, "r", encoding="utf-8", errors="replace").read()
+            if cur_iol != iol_desired:
+                if check_mode:
+                    log(f"{iol_sp} uses legacy UUID-only tmp regex (Bug 31 --check failed).", "WARN")
+                    fail_count += 1
+                elif dry_run:
+                    log(f"Would update {iol_sp} for 8.4.1 numeric session paths (Dry Run).", "APPLIED")
+                    ok_count += 1
+                else:
+                    if not os.path.exists(iol_sp + ".orig"):
+                        shutil.copy2(iol_sp, iol_sp + ".orig")
+                    _atomic_write_text(iol_sp, iol_desired, 0o755)
+                    log(f"Updated {iol_sp} for PNetLab 8.4.1 numeric session paths.", "APPLIED")
+                    ok_count += 1
+            else:
+                ok_count += 1
+
+    return fail_count == 0, ok_count, fail_count
+
+
+def rollback(host_only=False):
+    log("Rolling back files to .orig backups...", "INFO")
+    count = 0
+    if not host_only:
+        for root, _, files in os.walk(ROOT_DIR):
+            low = root.lower()
+            if "azam-patches" in low or "pnet-azam-patches" in low or "azam-docs" in low:
+                continue
+            for f in files:
+                if f.endswith(".orig"):
+                    orig_path = os.path.join(root, f)
+                    target_path = orig_path[:-5]
+                    shutil.copy2(orig_path, target_path)
+                    os.remove(orig_path)
+                    log(f"Restored bundle file: {os.path.relpath(target_path, ROOT_DIR)}", "INFO")
+                    count += 1
+
+    if os.path.isdir("/opt/unetlab"):
+        for fname, _ in HOST_PATCH_SCRIPTS + BIN_PATCH_SCRIPTS + DOCKER_PATCH_SCRIPTS:
+            sp = os.path.join(SCRIPT_DIR, "scripts", fname)
+            if os.path.isfile(sp):
+                subprocess.run([sys.executable, sp, "--rollback"], check=False)
+                count += 1
+
+    log(f"Rollback complete ({count} target action(s)).", "INFO")
+    return True
+
+
+def main():
+    check_mode = "--check" in sys.argv
+    dry_run = check_mode or ("--dry-run" in sys.argv)
+    host_only = ("--host-only" in sys.argv) or (not _bundle_present())
+
+    if "--rollback" in sys.argv:
+        ok = rollback(host_only=host_only)
+        sys.exit(0 if ok else 1)
+
+    print("=" * 65)
+    print("  PNET-GO Upstream-Compatible Hotfix & Patch Manager")
+    print(f"  Working Directory: {ROOT_DIR} (host_only={host_only})")
+    if check_mode:
+        print("  MODE: Strict Check (Exits non-zero if any patch is missing)")
+    elif dry_run:
+        print("  MODE: Dry Run (No files will be modified)")
+    print("=" * 65)
+
+    manifest = load_manifest()
+    applied_count = 0
+    failed_count = 0
+
+    if not host_only:
+        for patch in manifest.get("patches", []):
+            target_file = find_target_file(patch["target_glob"])
+            if not target_file:
+                if patch.get("optional"):
+                    log(f"Optional legacy target '{patch['target_glob']}' not present in this bundle; skipping.", "INFO")
+                    applied_count += 1
+                    continue
+                log(f"Target matching '{patch['target_glob']}' not found in bundle.", "WARN")
+                failed_count += 1
+                continue
+
+            action = patch.get("action", "regex")
+            if action == "overlay":
+                ok, _ = apply_overlay_patch(target_file, patch, dry_run=dry_run, check_mode=check_mode)
+            elif action == "installer_verify_bundle_exclude":
+                ok, _ = patch_installer_verify_bundle_exclude(target_file, patch, dry_run=dry_run, check_mode=check_mode)
+            elif action == "preserve_static_ip":
+                ok, _ = patch_preserve_static_ip(target_file, patch, dry_run=dry_run, check_mode=check_mode)
+            elif action == "installer_qemu_optimizations":
+                ok, _ = patch_installer_qemu_optimizations(target_file, patch, dry_run=dry_run, check_mode=check_mode)
+            elif action == "bundle_hook_check":
+                ok, _ = _check_bundle_markers(target_file, patch, patch.get("markers", ()), patch.get("label", patch["id"]))
+            else:
+                ok, _ = apply_regex_patch(target_file, patch, dry_run=dry_run, check_mode=check_mode)
+
+            if ok:
+                applied_count += 1
+            else:
+                failed_count += 1
+
+        if not reconcile_pnetlab_debs(dry_run=dry_run, check_mode=check_mode):
+            failed_count += 1
+
+        if not reconcile_bundle_sha256sums(dry_run=dry_run, check_mode=check_mode):
+            failed_count += 1
+
+    # Reconcile webd ingress BEFORE binary sanity checks so Apache/Pure Go listeners are valid
+    ing_ok, _ = _reconcile_web_ingress(dry_run=dry_run, check_mode=check_mode)
+    if ing_ok:
+        applied_count += 1
+    else:
+        failed_count += 1
+
+    if os.path.isdir("/opt/unetlab/html"):
+        for fname, label in HOST_PATCH_SCRIPTS:
+            sp = os.path.join(SCRIPT_DIR, "scripts", fname)
+            if os.path.isfile(sp):
+                log(f"Executing {label}...", "INFO")
+                if _run_host_script(sp, dry_run=dry_run, check_mode=check_mode):
+                    applied_count += 1
+                else:
+                    failed_count += 1
+
+    if os.path.isfile("/usr/sbin/pnetlab-webd"):
+        for fname, label in BIN_PATCH_SCRIPTS:
+            sp = os.path.join(SCRIPT_DIR, "scripts", fname)
+            if os.path.isfile(sp):
+                log(f"Executing {label}...", "INFO")
+                if _run_host_script(sp, dry_run=dry_run, check_mode=check_mode):
+                    applied_count += 1
+                else:
+                    failed_count += 1
+
+    if shutil.which("docker"):
+        for fname, label in DOCKER_PATCH_SCRIPTS:
+            sp = os.path.join(SCRIPT_DIR, "scripts", fname)
+            if os.path.isfile(sp):
+                log(f"Executing {label}...", "INFO")
+                if _run_host_script(sp, dry_run=dry_run, check_mode=check_mode):
+                    applied_count += 1
+                else:
+                    failed_count += 1
+
+    app_ok, app_ok_n, app_fail_n = _apply_host_app_hardening(dry_run=dry_run, check_mode=check_mode)
+    applied_count += app_ok_n
+    failed_count += app_fail_n
+
+    print("-" * 65)
+    log(f"Summary: {applied_count} active/checked, {failed_count} failed/warning.", "INFO")
+    print("=" * 65)
+    sys.exit(1 if failed_count > 0 else 0)
+
+
+if __name__ == "__main__":
+    main()

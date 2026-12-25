@@ -1,0 +1,12 @@
+[Unit]
+Description=Periodic Satellite Orphan Network Cleanup Timer for PNET-GO
+After=network.target
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+Unit=pnet-sat-orphan-cleanup.service
+Persistent=false
+
+[Install]
+WantedBy=timers.target

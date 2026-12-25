@@ -1,0 +1,12 @@
+[Unit]
+Description=Watch QEMU launch trigger for temporary KSM boot-burst
+After=local-fs.target systemd-tmpfiles-setup.service
+ConditionPathIsDirectory=/sys/kernel/mm/ksm
+
+[Path]
+PathChanged=/run/pnetlab/ksm-burst/trigger
+Unit=pnet-ksm-burst.service
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=multi-user.target

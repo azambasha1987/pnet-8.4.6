@@ -1,0 +1,7 @@
+[Unit]
+Description=EVE-PNET Zero-Blocker Failsafe (restores direct pnetlab-webd ingress on :443/:80)
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'systemctl stop pnet-extd.service >/dev/null 2>&1 || true; systemctl stop pnetlab-webd.service pnetlab-webd.socket >/dev/null 2>&1 || true; rm -f /etc/systemd/system/pnetlab-webd.socket.d/override.conf; rmdir /etc/systemd/system/pnetlab-webd.socket.d >/dev/null 2>&1 || true; systemctl unmask pnetlab-webd.socket >/dev/null 2>&1 || true; if [ -f /etc/pnetlab/webd.conf ]; then sed -i -E "s/^trust_forwarded\s*=.*/trust_forwarded = no/" /etc/pnetlab/webd.conf; fi; systemctl daemon-reload; systemctl reset-failed pnetlab-webd.service pnetlab-webd.socket >/dev/null 2>&1 || true; systemctl start pnetlab-webd.socket && systemctl start pnetlab-webd.service'

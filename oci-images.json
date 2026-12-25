@@ -1,0 +1,9 @@
+{
+  "oci": {
+    "pnet-wifi-spike:1.0": {
+      "image_id": "sha256:fba55307f4adbd62bafc55978a7c0bc3d31022674a104550df70b37587ed4ef6",
+      "ref": "docker.io/rspnet/pnet-wifi-spike",
+      "registry_digest": "sha256:8cd03e37ca3b2b6fbe9c0f871ee38826ca3c97d2443b5a2939b2b3d8c57f8657"
+    }
+  }
+}

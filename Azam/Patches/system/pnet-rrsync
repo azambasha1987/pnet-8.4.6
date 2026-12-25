@@ -1,0 +1,4 @@
+#!/bin/bash
+# Serialize concurrent cluster rsync pushes through rrsync while keeping /opt/unetlab confinement.
+mkdir -p /run/lock 2>/dev/null || true
+exec flock -w 120 /run/lock/pnet-rrsync.lock /usr/bin/rrsync -no-lock "$@"

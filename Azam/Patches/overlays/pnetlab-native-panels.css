@@ -1,0 +1,205 @@
+/* AZAM-PATCH:NP-CSS — Universal Theme, z-index, Contrast & Layout Fixes for Native PNetLab Panels */
+/* Works across Dark, Light, Solarized Light, Nord, Catppuccin, macOS Dark, and High-Contrast profiles. */
+
+/* 1. Z-index hierarchy so native panels never get buried behind quickbar (100050) or docks */
+.pnq-ns-panel,
+#pnq-ns-panel {
+  z-index: 100060 !important;
+  top: 58px;
+  max-height: calc(100vh - 76px);
+}
+
+.pnq-sa-panel {
+  z-index: 100062 !important;
+  top: 58px;
+  max-height: calc(100vh - 76px) !important;
+}
+
+#pnq-ai-panel {
+  z-index: 100085 !important;
+  max-height: calc(100vh - 76px);
+}
+#pnq-ai-panel header {
+  cursor: move;
+  user-select: none;
+}
+
+#pnq-netem-panel,
+.pnq-netem {
+  top: 58px;
+  max-height: calc(100vh - 112px) !important;
+  overflow-y: auto !important;
+  z-index: 100086 !important;
+}
+#pnq-netem-panel .hdr,
+.pnq-netem .hdr {
+  cursor: move;
+  user-select: none;
+}
+
+.pnq-lt-backdrop {
+  z-index: 100090 !important;
+}
+#pnq-nh-panel {
+  top: 58px !important;
+  max-height: calc(100vh - 76px) !important;
+  z-index: 100092 !important;
+}
+#pnq-roce-modal {
+  z-index: 100093 !important;
+}
+
+/* 2. Theme-aware contrast fixes (Light, Solarized Light, High Contrast Light) */
+body:not(.pnq-dark) .pnq-ns-line--mem,
+html[data-theme="light"] .pnq-ns-line--mem,
+.pnq-theme-light .pnq-ns-line--mem {
+  stroke: #1c7c34 !important;
+}
+body:not(.pnq-dark) .pnq-ns-area--mem,
+html[data-theme="light"] .pnq-ns-area--mem,
+.pnq-theme-light .pnq-ns-area--mem {
+  fill: #1c7c34 !important;
+}
+.pnq-ns-dot {
+  stroke-width: 1.5;
+  stroke: var(--pnq-panel-bg, #21262d);
+}
+.pnq-ns-dot--cpu {
+  fill: var(--pnq-accent, #6ba3bf);
+}
+.pnq-ns-dot--mem {
+  fill: #1c7c34;
+}
+body.pnq-dark .pnq-ns-dot--mem {
+  fill: #8ddb8c;
+}
+
+/* AI Plan button contrast across Light & Solarized Light */
+#pnq-ai-foot button.plan {
+  background: var(--pnq-hover-bg, #30363d) !important;
+  color: var(--pnq-fg-strong, #c9d1d9) !important;
+  border: 1px solid var(--pnq-panel-border, #444c56) !important;
+}
+body:not(.pnq-dark) #pnq-ai-foot button.plan {
+  background: var(--pnq-hover-bg, #eaeef2) !important;
+  color: var(--pnq-fg-strong, #1f2328) !important;
+  border: 1px solid var(--pnq-panel-border, #d0d7de) !important;
+}
+#pnq-ai-foot button.plan:hover:not(:disabled) {
+  filter: brightness(0.95);
+}
+
+/* Lab Tasks PDF Viewer light-mode readability */
+.pnq-pdf-viewer {
+  background: var(--pnq-input-bg, #0d1117) !important;
+  border-color: var(--pnq-panel-border, #444c56) !important;
+}
+.pnq-pdf-state {
+  color: var(--pnq-panel-fg, #c9d1d9) !important;
+}
+.pnq-pdf-state--error {
+  color: var(--pnq-danger-fg, #f2b8b5) !important;
+}
+
+/* RoCE Danger button light-mode contrast */
+.pnq-roce-button.danger {
+  background: color-mix(in srgb, var(--pnq-danger, #d0393a) 16%, var(--pnq-head-bg, #202733)) !important;
+  color: var(--pnq-danger-fg, #ff7b72) !important;
+}
+
+/* 3. Universal Injected Toolbar / Chip / Button Primitives */
+.pnq-np-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--pnq-panel-border, #444c56);
+  background: var(--pnq-head-bg, #1c2128);
+  font-size: 11px;
+}
+.pnq-np-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--pnq-panel-border, #444c56);
+  background: var(--pnq-hover-bg, #30363d);
+  color: var(--pnq-panel-fg, #c9d1d9);
+  font: 500 11px/1.4 inherit;
+  cursor: pointer;
+  transition: filter 0.12s ease, border-color 0.12s ease;
+}
+.pnq-np-btn:hover {
+  border-color: var(--pnq-accent, #6ba3bf);
+  color: var(--pnq-fg-strong, #f0f6fc);
+}
+.pnq-np-btn--on {
+  background: var(--pnq-primary-btn-bg, #3c708a) !important;
+  border-color: var(--pnq-primary-btn-bg, #3c708a) !important;
+  color: var(--pnq-primary-btn-fg, #ffffff) !important;
+}
+.pnq-np-input {
+  flex: 1 1 100px;
+  min-width: 80px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--pnq-panel-border, #444c56);
+  background: var(--pnq-input-bg, #0d1117);
+  color: var(--pnq-panel-fg, #c9d1d9);
+  font: 11.5px/1.3 inherit;
+  box-sizing: border-box;
+}
+.pnq-np-meta {
+  font-size: 10.5px;
+  color: var(--pnq-fg-dim, #8b949e);
+  margin-left: auto;
+  white-space: nowrap;
+}
+.pnq-np-hint {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--pnq-fg-dim, #8b949e);
+  line-height: 1.35;
+}
+.pnq-np-warn {
+  color: var(--pnq-warning-fg, #d4a72c);
+  font-size: 11px;
+  margin-top: 4px;
+}
+.pnq-np-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+.pnq-np-headbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  margin-right: 4px;
+  border-radius: 5px;
+  border: 1px solid var(--pnq-panel-border, #444c56);
+  background: var(--pnq-hover-bg, #30363d);
+  color: var(--pnq-panel-fg, #c9d1d9);
+  font: 500 11px/1.35 inherit;
+  cursor: pointer;
+}
+.pnq-np-headbtn:hover {
+  border-color: var(--pnq-accent, #6ba3bf);
+  color: var(--pnq-fg-strong, #f0f6fc);
+}
+html[data-theme-profile="solarized-light"] body:not(.pnq-dark) .pnq-np-bar {
+  background: #eee8d5;
+  border-bottom-color: #d6ceb6;
+}
+html[data-theme-profile="solarized-light"] body:not(.pnq-dark) .pnq-np-btn,
+html[data-theme-profile="solarized-light"] body:not(.pnq-dark) .pnq-np-input,
+html[data-theme-profile="solarized-light"] body:not(.pnq-dark) .pnq-np-headbtn {
+  background: #fdf6e3;
+  color: #073642;
+  border-color: #d6ceb6;
+}

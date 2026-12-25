@@ -1,0 +1,10 @@
+[Unit]
+Description=PNET-GO Self-Healing Post-Upgrade Hardening Service
+After=local-fs.target network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pnet-azam-selfheal --from-path
+TimeoutStartSec=300
+StandardOutput=journal
+StandardError=journal

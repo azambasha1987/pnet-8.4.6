@@ -1,0 +1,19 @@
+[Unit]
+Description=Watch dpkg info for pnetlab-go package upgrades/reinstalls
+After=local-fs.target
+
+[Path]
+PathChanged=/var/lib/dpkg/info/pnetlab-go.list
+PathChanged=/var/lib/dpkg/info/pnetlab-go:amd64.list
+PathChanged=/var/lib/dpkg/info/pnetlab-go-docker.list
+PathChanged=/var/lib/dpkg/info/pnetlab-go-docker:amd64.list
+PathChanged=/var/lib/dpkg/info/lvm2.list
+PathChanged=/var/lib/dpkg/info/lvm2:amd64.list
+PathChanged=/var/lib/dpkg/info/apport.list
+PathChanged=/var/lib/dpkg/info/qemu-system-x86.list
+PathChanged=/var/lib/dpkg/info/qemu-system-x86:amd64.list
+Unit=pnet-azam-postupgrade.service
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=multi-user.target

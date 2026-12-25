@@ -1,0 +1,398 @@
+package proxy
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"path"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"eve-pnet/internal/auth"
+)
+
+const LoaderTag = `<script type="module" src="/ext/loader.js?v=evepnet128"></script>`
+
+var copyBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 32*1024)
+		return &b
+	},
+}
+
+// Handler wraps httputil.ReverseProxy to 127.0.0.1:8024 with:
+// 1. Raw net.Conn bidirectional WebSocket splicing (zero Go frame parsing overhead).
+// 2. In-memory HTML <script type="module" src="/ext/loader.js"> injection (zero disk edits).
+// 3. GAP-02 forced console policy enforcement on /api/auth, /users/api.php, /console/.
+type Handler struct {
+	upstreamURL  *url.URL
+	upstreamAddr string
+	rp           *httputil.ReverseProxy
+	authClient   *auth.Client
+}
+
+// New creates the ultra-lean reverse proxy forwarding to upstreamBase (e.g. http://127.0.0.1:8024).
+func New(upstreamBase string, ac *auth.Client) (*Handler, error) {
+	u, err := url.Parse(upstreamBase)
+	if err != nil {
+		return nil, err
+	}
+	rp := &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			inHost := pr.In.Host
+			inXFH := pr.In.Header.Get("X-Forwarded-Host")
+			inXFP := pr.In.Header.Get("X-Forwarded-Proto")
+			pr.SetURL(u)
+			pr.SetXForwarded()
+			effHost := inXFH
+			if effHost == "" {
+				effHost = inHost
+			}
+			if effHost != "" {
+				pr.Out.Host = effHost
+				pr.Out.Header.Set("X-Forwarded-Host", effHost)
+			}
+			if inXFP != "" {
+				pr.Out.Header.Set("X-Forwarded-Proto", inXFP)
+			} else if pr.In.TLS != nil {
+				pr.Out.Header.Set("X-Forwarded-Proto", "https")
+			}
+			// Ensure HTML entrypoint responses arrive uncompressed and never 304-bypass
+			// in-memory loader injection after an upgrade or page reload.
+			if isInjectableHTMLPath(pr.In.URL.Path) || isAuthGet(pr.In) {
+				pr.Out.Header.Del("Accept-Encoding")
+				pr.Out.Header.Del("If-Modified-Since")
+				pr.Out.Header.Del("If-None-Match")
+			}
+		},
+		FlushInterval: -1,
+		BufferPool:    byteSlicePool{},
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			MaxIdleConns:          128,
+			MaxIdleConnsPerHost:   64,
+			IdleConnTimeout:       90 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+		},
+	}
+
+	h := &Handler{
+		upstreamURL:  u,
+		upstreamAddr: u.Host,
+		rp:           rp,
+		authClient:   ac,
+	}
+	rp.ModifyResponse = h.modifyResponse
+	return h, nil
+}
+
+type byteSlicePool struct{}
+
+func (byteSlicePool) Get() []byte  { return *copyBufPool.Get().(*[]byte) }
+func (byteSlicePool) Put(b []byte) { copyBufPool.Put(&b) }
+
+func isWebSocketUpgrade(r *http.Request) bool {
+	return strings.EqualFold(r.Header.Get("Upgrade"), "websocket") &&
+		strings.Contains(strings.ToLower(r.Header.Get("Connection")), "upgrade")
+}
+
+func isInjectableHTMLPath(p string) bool {
+	if p == "/" || p == "/index.html" {
+		return true
+	}
+	for _, skip := range []string{
+		"/api/", "/ext/", "/labstate/", "/telnet/", "/capture/",
+		"/console/http/", "/guacamole/", "/assets-common/", "/images/",
+		"/uploads/", "/ws/", "/status/", "/branding/", "/node-errors/",
+		"/cluster/", "/users/",
+	} {
+		if strings.HasPrefix(p, skip) {
+			return false
+		}
+	}
+	base := path.Base(strings.TrimSuffix(p, "/"))
+	if base != "." && base != "/" && strings.Contains(base, ".") && !strings.HasSuffix(p, ".html") {
+		return false
+	}
+	switch {
+	case p == "/main", strings.HasPrefix(p, "/main/"):
+		return true
+	case p == "/lab", strings.HasPrefix(p, "/lab/"):
+		return true
+	case strings.HasPrefix(p, "/themes/"):
+		return true
+	case p == "/console", p == "/console/", p == "/console/console.html", p == "/console/index.html":
+		return true
+	}
+	return false
+}
+
+func isAuthGet(r *http.Request) bool {
+	return r.Method == http.MethodGet && r.URL.Path == "/api/auth"
+}
+
+// ServeHTTP handles WebSocket upgrades, GAP-02 policy gates, and upstream reverse proxy.
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h.enforceConsolePolicyRequest(w, r) {
+		return
+	}
+	if isWebSocketUpgrade(r) {
+		h.spliceWebSocket(w, r)
+		return
+	}
+	h.rp.ServeHTTP(w, r)
+}
+
+func (h *Handler) enforceConsolePolicyRequest(w http.ResponseWriter, r *http.Request) bool {
+	if h.authClient == nil || h.authClient.Policies == nil {
+		return false
+	}
+	path := r.URL.Path
+
+	// Block self-service console switch when user/role is locked by admin.
+	if path == "/users/api.php" && r.URL.Query().Get("action") == "set_html5" && r.Method == http.MethodPost {
+		u, err := h.authClient.Authenticate(r)
+		if err == nil && u != nil {
+			pol := h.authClient.Policies.EffectivePolicy(u.Username, u.Role)
+			if pol.Default != auth.ModeAny {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = io.WriteString(w, `{"result":false,"message":"Console mode is locked by administrator policy (`+string(pol.Default)+`)"}`)
+				return true
+			}
+		}
+	}
+
+	// Block HTML5 console shell & token minting when effective policy is forced native.
+	if strings.HasPrefix(path, "/console/console.html") || strings.HasPrefix(path, "/console/token_mint.php") {
+		u, err := h.authClient.Authenticate(r)
+		if err == nil && u != nil {
+			pol := h.authClient.Policies.EffectivePolicy(u.Username, u.Role)
+			proto := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("type")))
+			effective := pol.Default
+			if proto != "" {
+				effective = pol.ModeForProtocol(proto)
+			} else if len(pol.Protocols) > 0 {
+				if rawNodes := strings.TrimSpace(r.URL.Query().Get("nodes")); rawNodes != "" {
+					if forcedNative := h.allRequestedNodesForcedNative(r, rawNodes, pol); forcedNative {
+						effective = auth.ModeNative
+					}
+				}
+			}
+			if effective == auth.ModeNative {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = io.WriteString(w, "<!doctype html><html><body><h3>HTML5 console is disabled by administrator policy (forced Native Console).</h3></body></html>")
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (h *Handler) allRequestedNodesForcedNative(r *http.Request, rawNodes string, pol auth.ConsolePolicyEntry) bool {
+	type minNode struct {
+		Console string `json:"console"`
+	}
+	nodes, err := auth.FetchUpstreamJSON[map[string]minNode](h.authClient, r, "/api/labs/session/nodes")
+	if err != nil || nodes == nil {
+		return false
+	}
+	checked := 0
+	for _, id := range strings.Split(rawNodes, ",") {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		n, ok := (*nodes)[id]
+		if !ok {
+			return false
+		}
+		checked++
+		proto := strings.ToLower(strings.TrimSpace(n.Console))
+		if proto == "" {
+			proto = "telnet"
+		}
+		if pol.ModeForProtocol(proto) != auth.ModeNative {
+			return false
+		}
+	}
+	return checked > 0
+}
+
+func (h *Handler) modifyResponse(resp *http.Response) error {
+	if resp == nil || resp.Request == nil {
+		return nil
+	}
+	reqPath := resp.Request.URL.Path
+
+	// Inject /ext/loader.js in-memory into HTML shells without altering disk files.
+	if resp.StatusCode == http.StatusOK &&
+		isInjectableHTMLPath(reqPath) &&
+		strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") &&
+		resp.Header.Get("Content-Encoding") == "" {
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		_ = resp.Body.Close()
+		if err != nil {
+			return err
+		}
+		modified := InjectLoaderIntoHTML(body)
+		resp.Body = io.NopCloser(bytes.NewReader(modified))
+		resp.ContentLength = int64(len(modified))
+		resp.Header.Set("Content-Length", strconv.Itoa(len(modified)))
+		resp.Header.Del("ETag")
+		resp.Header.Del("Last-Modified")
+		resp.Header.Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		resp.Header.Set("Pragma", "no-cache")
+		return nil
+	}
+
+	// Enrich /api/auth GET payload with enforced html5 value + console_policy metadata.
+	if resp.StatusCode == http.StatusOK &&
+		isAuthGet(resp.Request) &&
+		h.authClient != nil &&
+		h.authClient.Policies != nil &&
+		strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "application/json") &&
+		resp.Header.Get("Content-Encoding") == "" {
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		_ = resp.Body.Close()
+		if err != nil {
+			return err
+		}
+		modified := EnrichAuthPayload(body, h.authClient.Policies)
+		resp.Body = io.NopCloser(bytes.NewReader(modified))
+		resp.ContentLength = int64(len(modified))
+		resp.Header.Set("Content-Length", strconv.Itoa(len(modified)))
+		return nil
+	}
+
+	return nil
+}
+
+// InjectLoaderIntoHTML inserts the same-origin /ext/loader.js module tag cleanly before </body>
+// (or </head> fallback) without duplicating on repeated calls.
+func InjectLoaderIntoHTML(html []byte) []byte {
+	if bytes.Contains(html, []byte("/ext/loader.js")) {
+		return html
+	}
+	tag := []byte("\n\t" + LoaderTag + "\n")
+	if idx := bytes.LastIndex(bytes.ToLower(html), []byte("</body>")); idx >= 0 {
+		out := make([]byte, 0, len(html)+len(tag))
+		out = append(out, html[:idx]...)
+		out = append(out, tag...)
+		out = append(out, html[idx:]...)
+		return out
+	}
+	if idx := bytes.LastIndex(bytes.ToLower(html), []byte("</head>")); idx >= 0 {
+		out := make([]byte, 0, len(html)+len(tag))
+		out = append(out, html[:idx]...)
+		out = append(out, tag...)
+		out = append(out, html[idx:]...)
+		return out
+	}
+	return append(html, tag...)
+}
+
+// EnrichAuthPayload injects effective console_policy and enforces html5=0/1 on GET /api/auth responses.
+func EnrichAuthPayload(raw []byte, ps *auth.PolicyStore) []byte {
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return raw
+	}
+	data, ok := doc["data"].(map[string]any)
+	if !ok {
+		return raw
+	}
+	uname, _ := data["username"].(string)
+	role, _ := data["role"].(string)
+	if uname == "" {
+		return raw
+	}
+	pol := ps.EffectivePolicy(uname, role)
+	if pol.Default == auth.ModeHTML5 {
+		data["html5"] = 1
+	} else if pol.Default == auth.ModeNative {
+		data["html5"] = 0
+	}
+	data["console_policy"] = map[string]any{
+		"default":   pol.Default,
+		"protocols": pol.Protocols,
+		"locked":    pol.Default != auth.ModeAny || len(pol.Protocols) > 0,
+	}
+	doc["data"] = data
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+func (h *Handler) spliceWebSocket(w http.ResponseWriter, r *http.Request) {
+	upConn, err := net.DialTimeout("tcp", h.upstreamAddr, 5*time.Second)
+	if err != nil {
+		http.Error(w, "upstream websocket unavailable", http.StatusBadGateway)
+		return
+	}
+
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		_ = upConn.Close()
+		http.Error(w, "hijack unsupported", http.StatusInternalServerError)
+		return
+	}
+	clientConn, clientRW, err := hj.Hijack()
+	if err != nil {
+		_ = upConn.Close()
+		return
+	}
+
+	// Preserve client IP & Host for webd console links, origin checks, and throttle logic.
+	if clientIP := auth.ClientIP(r); clientIP != "" && r.Header.Get("X-Forwarded-For") == "" {
+		r.Header.Set("X-Forwarded-For", clientIP)
+	}
+	if r.Host != "" && r.Header.Get("X-Forwarded-Host") == "" {
+		r.Header.Set("X-Forwarded-Host", r.Host)
+	}
+	if r.TLS != nil && r.Header.Get("X-Forwarded-Proto") == "" {
+		r.Header.Set("X-Forwarded-Proto", "https")
+	}
+	if r.Host == "" {
+		r.Host = h.upstreamAddr
+	}
+	if err := r.Write(upConn); err != nil {
+		_ = upConn.Close()
+		_ = clientConn.Close()
+		return
+	}
+
+	// Flush any buffered bytes received after HTTP headers on client side before splicing.
+	if n := clientRW.Reader.Buffered(); n > 0 {
+		buf := make([]byte, n)
+		if _, rerr := io.ReadFull(clientRW.Reader, buf); rerr == nil {
+			_, _ = upConn.Write(buf)
+		}
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	splice := func(dst net.Conn, src net.Conn) {
+		defer wg.Done()
+		bufPtr := copyBufPool.Get().(*[]byte)
+		defer copyBufPool.Put(bufPtr)
+		_, _ = io.CopyBuffer(dst, src, *bufPtr)
+		if tc, ok := dst.(*net.TCPConn); ok {
+			_ = tc.CloseWrite()
+		}
+	}
+	go splice(upConn, clientConn)
+	go splice(clientConn, upConn)
+	wg.Wait()
+	_ = upConn.Close()
+	_ = clientConn.Close()
+}

@@ -1,0 +1,13 @@
+[Unit]
+Description=EVE-PNET Post-Upgrade Self-Heal Service (ordered cleanly after Azam-Patches)
+After=local-fs.target network-online.target pnet-azam-postupgrade.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/eve-pnet-selfheal --from-path
+TimeoutStartSec=120
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

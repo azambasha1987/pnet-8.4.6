@@ -1,0 +1,14 @@
+[Unit]
+Description=PNET-GO Orphan Bridge, VXLAN, TAP & Dead-Session IOL Cleanup
+After=network.target pnetlab-execd.service
+
+[Service]
+Type=oneshot
+ExecStartPre=-/usr/bin/python3 /usr/local/bin/pnet-fix-ise-virtio.py --quiet
+ExecStart=/usr/bin/python3 /usr/local/bin/pnet-sat-orphan-cleanup.py --master-safe
+TimeoutSec=180
+Restart=no
+Nice=19
+IOSchedulingClass=idle
+StandardOutput=journal
+StandardError=journal

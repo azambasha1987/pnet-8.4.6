@@ -1,0 +1,16 @@
+[Unit]
+Description=PNET-GO Automated Lab Modernizer & Sanitizer
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStartPre=-/usr/bin/python3 /usr/local/bin/pnet-fix-ise-virtio.py --quiet
+ExecStart=/usr/bin/python3 /usr/local/bin/pnet-sanitize-labs.py /opt/unetlab/labs
+ExecStartPost=/bin/sleep 15
+TimeoutSec=180
+Restart=no
+Nice=19
+IOSchedulingClass=idle
+CPUSchedulingPolicy=idle
+StandardOutput=journal
+StandardError=journal

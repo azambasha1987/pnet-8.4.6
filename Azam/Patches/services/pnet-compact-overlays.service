@@ -1,0 +1,14 @@
+[Unit]
+Description=PNET-GO Background Stopped QEMU Overlay Compactor
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/bin/pnet-compact-overlays.py --min-age-min 10 --min-mb 1024 --fstrim-host
+TimeoutSec=900
+Restart=no
+Nice=19
+IOSchedulingClass=idle
+CPUSchedulingPolicy=idle
+StandardOutput=journal
+StandardError=journal

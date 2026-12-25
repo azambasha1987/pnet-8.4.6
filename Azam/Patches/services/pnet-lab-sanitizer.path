@@ -1,0 +1,12 @@
+[Unit]
+Description=Watch /opt/unetlab/labs for Top-Level Legacy UNL Lab Files
+After=network.target
+
+[Path]
+PathChanged=/opt/unetlab/labs
+Unit=pnet-lab-sanitizer.service
+# Never fail with trigger-limit-hit; pnet-lab-sanitizer.service debounces via ExecStartPost sleep 15
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=multi-user.target

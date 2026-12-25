@@ -1,0 +1,10 @@
+[Unit]
+Description=PNET-GO Temporary KSM Boot-Burst Controller
+After=pnetlab-ksm.service
+ConditionPathIsDirectory=/sys/kernel/mm/ksm
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/pnet-ksm-burst.py
+StandardOutput=journal
+StandardError=journal

@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# pnet-azam-selfheal — Persistent Post-Upgrade Self-Healing Dispatcher (Solution 1)
+# Installed at /usr/local/sbin/pnet-azam-selfheal and triggered by BOTH:
+#   1. /etc/apt/apt.conf.d/99-pnetlab-azam-patches (DPkg::Post-Invoke)
+#   2. /etc/systemd/system/pnet-azam-postupgrade.path (watches /var/lib/dpkg/info/pnetlab-go*.list
+#      so raw `dpkg -i` and `pnetlab-update` upgrades are caught too)
+set -euo pipefail
+
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
+
+MODE="manual"
+FORCE=0
+WRITE_STATE=0
+for arg in "$@"; do
+    case "$arg" in
+        --from-apt)    MODE="apt" ;;
+        --from-path)   MODE="path" ;;
+        --force)       FORCE=1 ;;
+        --write-state) WRITE_STATE=1 ;;
+    esac
+done
+
+[ "$(id -u)" -eq 0 ] || { echo "pnet-azam-selfheal must run as root" >&2; exit 1; }
+
+# Guard against recursive self-invocation (e.g., --from-path -> apply-optimizations -> --write-state)
+if [ "${_PNET_AZAM_SELFHEAL_ACTIVE:-0}" = "1" ]; then
+    exit 0
+fi
+
+PATCH_DIR="/usr/local/lib/pnet-azam-patches"
+if [ ! -x "$PATCH_DIR/apply-fixes.sh" ] && [ -f "$PATCH_DIR/apply-fixes.sh" ]; then
+    chmod +x "$PATCH_DIR/apply-fixes.sh" || true
+fi
+[ -f "$PATCH_DIR/apply-fixes.sh" ] || exit 0
+
+STATE_DIR="/var/lib/pnet-azam-patches"
+STATE_FILE="$STATE_DIR/applied.state"
+LOCK_FILE="/run/lock/pnet-azam-patches.lock"
+LOG_FILE="/var/log/pnet-azam-selfheal.log"
+
+mkdir -p /run/lock "$STATE_DIR"
+
+# Serialize concurrent triggers (e.g. DPkg::Post-Invoke + systemd .path firing simultaneously)
+exec 9>"$LOCK_FILE"
+if ! flock -w 180 9; then
+    echo "$(date -Iseconds) [$MODE] Timed out waiting for $LOCK_FILE" >> "$LOG_FILE" 2>/dev/null || true
+    [ "$MODE" = "apt" ] && exit 0 || exit 1
+fi
+export _PNET_AZAM_SELFHEAL_ACTIVE=1
+
+# When triggered mid-unpack by systemd PathChanged=, wait until dpkg locks are released
+# so pnetlab-go.postinst finishes cleanly before we inspect/patch binaries or restart services.
+if [ "$MODE" = "path" ] && command -v python3 >/dev/null 2>&1; then
+    python3 -c '
+import fcntl, os, time
+locks = ["/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock"]
+deadline = time.time() + 90
+while time.time() < deadline:
+    busy = False
+    for lp in locks:
+        if not os.path.exists(lp):
+            continue
+        try:
+            fd = os.open(lp, os.O_RDONLY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                busy = True
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+    if not busy:
+        break
+    time.sleep(1)
+' || true
+fi
+
+_file_sha() {
+    if [ -f "$1" ]; then
+        sha256sum "$1" 2>/dev/null | awk '{print $1}' || echo 'none'
+    else
+        echo 'none'
+    fi
+}
+
+_pkg_fingerprint() {
+    local pkgs
+    pkgs="$(dpkg-query -W -f='${Package}=${Version}|${db:Status-Abbrev}\n' \
+        pnetlab-go pnetlab-go-docker pnetlab-go-bridge-dkms qemu-system-x86 tcpdump ifupdown lvm2 apport 2>/dev/null || true)"
+    local pnet_ver webd_hash idx_sig thm_idx_sig labshell_sig ovf_sig sj_sig lvm_sig apport_sig pam_sig role_sig cdisk_sig cvios_sig cviosl2_sig casav_sig cvtedge_sig cc8kcm_sig ccsr_sig cc9kv_sig vnorm_sig san_sig satorp_sig isefix_sig ise_yml_sig sdwan_yml_sig wlc_wifi_yml_sig ksm_sig cfgscripts_sig imgsync_sig dev_yml_sig iolnv_sig
+    pnet_ver="$(dpkg-query -W -f='${Version}' pnetlab-go 2>/dev/null || echo 'none')"
+    webd_hash="$(_file_sha /usr/sbin/pnetlab-webd)"
+    idx_sig="$(_file_sha /opt/unetlab/html/main/index.html)"
+    thm_idx_sig="$(_file_sha /opt/unetlab/html/themes/default/index.html)"
+    labshell_sig="$(find /opt/unetlab/html/themes/default/islands/js -maxdepth 1 -name 'lab-shell.*.js' ! -name '*.orig' 2>/dev/null | LC_ALL=C sort | xargs -r sha256sum 2>/dev/null | sha256sum | awk '{print $1}' || echo 'none')"
+    ovf_sig="$(_file_sha /opt/ovf/ovfstartup.sh)"
+    sj_sig="$(_file_sha /opt/unetlab/scripts/pnet-satellite-join)"
+    lvm_sig="$(_file_sha /etc/lvm/lvm.conf)"
+    apport_sig="$(_file_sha /etc/default/apport)"
+    pam_sig="$(_file_sha /etc/pam.d/sshd)"
+    role_sig="$(_file_sha /etc/pnetlab/role.conf)"
+    cdisk_sig="$(_file_sha /opt/unetlab/scripts/createdosdisk.sh)"
+    cvios_sig="$(_file_sha /opt/unetlab/config_scripts/config_vios.py)"
+    cviosl2_sig="$(_file_sha /opt/unetlab/config_scripts/config_viosl2.py)"
+    casav_sig="$(_file_sha /opt/unetlab/config_scripts/config_asav.py)"
+    cvtedge_sig="$(_file_sha /opt/unetlab/config_scripts/config_vtedge.py)"
+    cc8kcm_sig="$(_file_sha /opt/unetlab/config_scripts/config_c8000vcm.py)"
+    ccsr_sig="$(_file_sha /opt/unetlab/config_scripts/config_csr1000v.py)"
+    cc9kv_sig="$(_file_sha /opt/unetlab/config_scripts/config_cat9kv.py)"
+    vnorm_sig="$(_file_sha /usr/local/bin/pnet-vios-config-normalize.py)"
+    san_sig="$(_file_sha /usr/local/bin/pnet-sanitize-labs.py)"
+    satorp_sig="$(_file_sha /usr/local/bin/pnet-sat-orphan-cleanup.py)"
+    isefix_sig="$(_file_sha /usr/local/bin/pnet-fix-ise-virtio.py)"
+    ise_yml_sig="$(find /opt/unetlab/html/templates/intel /opt/unetlab/html/templates/amd -maxdepth 1 \( -name 'ise.yml' -o -name 'fmc7.yml' -o -name 'ftd7.yml' -o -name 'win.yml' -o -name 'win10.yml' -o -name 'win11.yml' -o -name 'winserver.yml' -o -name 'vios.yml' -o -name 'viosl2.yml' -o -name 'asav.yml' -o -name 'cat9kvuadp.yml' -o -name 'cat9kvq200.yml' -o -name 'linux.yml' -o -name 'iol.yml' -o -name 'netdevops.yml' -o -name 'splunk.yml' \) 2>/dev/null | LC_ALL=C sort | xargs -r sha256sum 2>/dev/null | sha256sum | awk '{print $1}' || echo 'none')"
+    sdwan_yml_sig="$(find /opt/unetlab/html/templates/intel /opt/unetlab/html/templates/amd -maxdepth 1 \( -name 'catmanager.yml' -o -name 'catcontrol.yml' -o -name 'catvalid.yml' -o -name 'catvedge.yml' -o -name 'catc8k.yml' -o -name 'catc1k.yml' -o -name 'c8000v.yml' -o -name 'c8000vcm.yml' -o -name 'catalyst8000v.yml' -o -name 'csr8000v.yml' -o -name 'csr1000v.yml' -o -name 'csr1000vng.yml' -o -name 'isrv.yml' -o -name 'vtmgmt.yml' -o -name 'vtsmart.yml' -o -name 'vtbond.yml' -o -name 'vtedge.yml' -o -name 'veloorch.yml' -o -name 'velogw.yml' -o -name 'veloedge.yml' -o -name 'versafvnf.yml' -o -name 'versaana.yml' -o -name 'versadir.yml' -o -name 'silveredge.yml' -o -name 'silverorch.yml' -o -name '128T.yml' \) 2>/dev/null | LC_ALL=C sort | xargs -r sha256sum 2>/dev/null | sha256sum | awk '{print $1}' || echo 'none')"
+    wlc_wifi_yml_sig="$(find /opt/unetlab/html/templates/intel /opt/unetlab/html/templates/amd -maxdepth 1 \( -name 'c9800cl.yml' -o -name 'vwlc.yml' -o -name 'cvap.yml' -o -name 'cvapvw.yml' -o -name 'cwificlient.yml' -o -name 'wificlient.yml' -o -name 'wifiap.yml' -o -name 'wifista.yml' \) 2>/dev/null | LC_ALL=C sort | xargs -r sha256sum 2>/dev/null | sha256sum | awk '{print $1}' || echo 'none')"
+    ksm_sig="$(_file_sha /etc/default/pnetlab-ksm)"
+    cfgscripts_sig="$(find /opt/unetlab/config_scripts -maxdepth 1 \( -name 'config_*.py' -o -name '*cat9k*.sh' -o -name 'docker_image_watcher.sh' \) 2>/dev/null | LC_ALL=C sort | xargs -r sha256sum 2>/dev/null | sha256sum | awk '{print $1}' || echo 'none')"
+    imgsync_sig="$(_file_sha /opt/unetlab/scripts/pnet-imgsync.sh)"
+    dev_yml_sig="$(find /opt/unetlab/html/templates/device -maxdepth 1 \( -name 'docker.yml' -o -name 'vios.yml' \) 2>/dev/null | LC_ALL=C sort | xargs -r sha256sum 2>/dev/null | sha256sum | awk '{print $1}' || echo 'none')"
+    iolnv_sig="$(find /opt/unetlab/scripts -maxdepth 1 \( -name 'fix_iol_nvram.sh' -o -name 'recover_iol_nvram.sh' \) 2>/dev/null | LC_ALL=C sort | xargs -r sha256sum 2>/dev/null | sha256sum | awk '{print $1}' || echo 'none')"
+    printf 'PNET_VER=%s\nWEBD_SHA=%s\nIDX_SHA=%s\nTHM_IDX_SHA=%s\nLAB_SHELL_SHA=%s\nOVF_SHA=%s\nSJ_SHA=%s\nLVM_SHA=%s\nAPPORT_SHA=%s\nPAM_SHA=%s\nROLE_SHA=%s\nCDISK_SHA=%s\nCVIOS_SHA=%s\nCVIOSL2_SHA=%s\nCASAV_SHA=%s\nCVTEDGE_SHA=%s\nCC8KCM_SHA=%s\nCCSR_SHA=%s\nCC9KV_SHA=%s\nVNORM_SHA=%s\nSAN_SHA=%s\nSAT_ORPHAN_SHA=%s\nISEFIX_SHA=%s\nISE_YML_SHA=%s\nSDWAN_YML_SHA=%s\nWLC_WIFI_YML_SHA=%s\nKSM_SHA=%s\nCFGSCRIPTS_SHA=%s\nIMGSYNC_SHA=%s\nDEV_YML_SHA=%s\nIOLNV_SHA=%s\n%s\n' \
+        "$pnet_ver" "$webd_hash" "$idx_sig" "$thm_idx_sig" "$labshell_sig" "$ovf_sig" "$sj_sig" "$lvm_sig" "$apport_sig" "$pam_sig" "$role_sig" \
+        "$cdisk_sig" "$cvios_sig" "$cviosl2_sig" "$casav_sig" "$cvtedge_sig" "$cc8kcm_sig" "$ccsr_sig" "$cc9kv_sig" "$vnorm_sig" "$san_sig" "$satorp_sig" "$isefix_sig" "$ise_yml_sig" "$sdwan_yml_sig" "$wlc_wifi_yml_sig" "$ksm_sig" "$cfgscripts_sig" "$imgsync_sig" "$dev_yml_sig" "$iolnv_sig" "$pkgs"
+}
+
+CUR_STATE="$(_pkg_fingerprint)"
+CUR_STATE_HASH="$(printf '%s' "$CUR_STATE" | sha256sum | awk '{print $1}')"
+CUR_PNET_VER="$(printf '%s\n' "$CUR_STATE" | sed -n 's/^PNET_VER=//p' | head -n1)"
+
+PREV_HASH=""
+PREV_PNET_VER=""
+if [ -f "$STATE_FILE" ]; then
+    PREV_HASH="$(sed -n 's/^STATE_HASH=//p' "$STATE_FILE" | head -n1 || true)"
+    PREV_PNET_VER="$(sed -n 's/^PNET_VER=//p' "$STATE_FILE" | head -n1 || true)"
+fi
+
+# Fast no-op when package/binary/index fingerprints are unchanged (e.g. apt autoremove on boot)
+if [ "$WRITE_STATE" -eq 0 ] && [ "$FORCE" -eq 0 ] && [ "$CUR_STATE_HASH" = "$PREV_HASH" ] && [ -n "$PREV_HASH" ]; then
+    exit 0
+fi
+
+# If pnetlab-go upgraded/downgraded to a different version, purge stale backups from the OLD version
+# so --rollback can never downgrade newly-installed binaries/assets to an older package release.
+if [ -n "$PREV_PNET_VER" ] && [ "$CUR_PNET_VER" != "$PREV_PNET_VER" ]; then
+    echo "$(date -Iseconds) [$MODE] pnetlab-go version changed ($PREV_PNET_VER -> $CUR_PNET_VER); purging stale pre-upgrade backups..." >> "$LOG_FILE"
+    rm -f /usr/sbin/pnetlab-webd.backup-* /usr/sbin/pnetlab-webd.new /usr/sbin/pnetlab-webd.tmp_patch 2>/dev/null || true
+    rm -f /opt/unetlab/scripts/*.orig /opt/ovf/*.orig 2>/dev/null || true
+    find /opt/unetlab/html -maxdepth 6 -type f \( -name '*.orig' -o -name '*.orig-satdisk' \) -delete 2>/dev/null || true
+fi
+
+# Clean up any legacy unused config_docker.py left in /opt/unetlab/scripts/ by earlier overlays
+# (real upstream PNET-GO reads /opt/unetlab/config_scripts/config_docker.py).
+if [ -f /opt/unetlab/scripts/config_docker.py ] && ! dpkg-query -S /opt/unetlab/scripts/config_docker.py >/dev/null 2>&1; then
+    rm -f /opt/unetlab/scripts/config_docker.py /opt/unetlab/scripts/config_docker.py.orig 2>/dev/null || true
+fi
+
+RC=0
+if [ "$WRITE_STATE" -eq 0 ]; then
+    echo "$(date -Iseconds) [$MODE] Applying host self-heal (pnetlab-go=$CUR_PNET_VER)..." >> "$LOG_FILE"
+    if ! bash "$PATCH_DIR/apply-fixes.sh" --host-only --no-apt 9>&- >> "$LOG_FILE" 2>&1; then
+        RC=$?
+        echo "$(date -Iseconds) [$MODE] WARN: apply-fixes.sh exited $RC" >> "$LOG_FILE"
+    fi
+fi
+
+# Recompute fingerprint after self-heal modifies webd/index.html cleanly
+POST_STATE="$(_pkg_fingerprint)"
+POST_STATE_HASH="$(printf '%s' "$POST_STATE" | sha256sum | awk '{print $1}')"
+TMP_STATE="${STATE_FILE}.tmp.$$"
+{
+    printf 'STATE_HASH=%s\n' "$POST_STATE_HASH"
+    printf 'UPDATED_AT=%s\n' "$(date -Iseconds)"
+    printf 'LAST_MODE=%s\n' "$MODE"
+    printf 'LAST_RC=%s\n' "$RC"
+    printf '%s\n' "$POST_STATE"
+} > "$TMP_STATE"
+chmod 0644 "$TMP_STATE"
+mv -f "$TMP_STATE" "$STATE_FILE"
+
+# Never fail an apt/dpkg transaction on hook warnings when invoked via DPkg::Post-Invoke
+if [ "$MODE" = "apt" ]; then
+    exit 0
+fi
+exit "$RC"
