@@ -802,19 +802,6 @@ if [ -f /etc/systemd/system/pnet-cluster-health.service ] || [ -f /usr/local/bin
     fi
 fi
 
-# Ensure /opt/unetlab itself keeps 0755 permissions (Bug 21 pnet-imgsync 0700 guard)
-if [ -d /opt/unetlab ]; then
-    _ul_mode="$(stat -c '%a' /opt/unetlab 2>/dev/null || echo 755)"
-    if [ "$_ul_mode" != "755" ]; then
-        if [ "$IS_DRYRUN" -eq 1 ]; then
-            log_drift "/opt/unetlab mode is $_ul_mode (expected 755)"
-        else
-            chmod 0755 /opt/unetlab
-            log_ok "Restored /opt/unetlab permissions from $_ul_mode to 0755."
-        fi
-    fi
-fi
-
 # Orphan bridge / VXLAN / TAP cleanup (Satellite) & SQLite-verified Master IOL reaper (--master-safe, Decision 2A)
 sync_file "$SCRIPT_DIR/scripts/pnet-sat-orphan-cleanup.py" /usr/local/bin/pnet-sat-orphan-cleanup.py 0755
 sync_file "$SCRIPT_DIR/services/pnet-sat-orphan-cleanup.service" /etc/systemd/system/pnet-sat-orphan-cleanup.service 0644

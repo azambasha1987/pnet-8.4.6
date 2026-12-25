@@ -108,7 +108,7 @@ html[data-ep-theme="solarized-light"] {
   --ep-hud-if-fg: #1e6ea6;
 }
 
-/* Extended PNetLab 8.4.1 Appliance Profiles */
+/* Extended PNetLab 8.4.6 Appliance Profiles */
 html[data-ep-theme="dark"][data-ep-profile="ocean-teal"] {
   --ep-surface: rgba(46, 52, 64, 0.95);
   --ep-surface-nested: #3b4252;

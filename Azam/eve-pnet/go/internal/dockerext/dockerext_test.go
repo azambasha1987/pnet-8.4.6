@@ -76,7 +76,7 @@ func TestStreamExportMissingImage404(t *testing.T) {
 }
 
 func TestValidateDinDFlagsClean(t *testing.T) {
-	// Ensure EnsureTemplateForImage dind dock_args matches PNETLab 8.4.1 allowed flags cleanly (no --security-opt).
+	// Ensure EnsureTemplateForImage dind dock_args matches PNETLab 8.4.6 allowed flags cleanly (no --security-opt).
 	if err := EnsureTemplateForImage("custom/dindtest", "standard"); err != nil {
 		// On Windows without /opt/unetlab permissions WriteFile skips silently cleanly; assert signature helper accepts repo.
 		t.Fatalf("EnsureTemplateForImage returned unexpected error: %v", err)

@@ -24,7 +24,6 @@ import (
 	"eve-pnet/internal/auth"
 	"eve-pnet/internal/bpfwatch"
 	"eve-pnet/internal/common"
-	"eve-pnet/internal/configsets"
 	"eve-pnet/internal/dockerext"
 	"eve-pnet/internal/firstmac"
 	"eve-pnet/internal/linkprobe"
@@ -72,7 +71,6 @@ func (r *tlsReloader) getCertificate(_ *tls.ClientHelloInfo) (*tls.Certificate, 
 
 type server struct {
 	auth     *auth.Client
-	cfgSets  *configsets.Store
 	logMap   *logicalmap.Store
 	firstMAC *firstmac.Store
 	bpfMgr   *bpfwatch.Manager
@@ -126,7 +124,6 @@ func main() {
 
 	srv := &server{
 		auth:     ac,
-		cfgSets:  configsets.NewStore("", ac),
 		logMap:   logicalmap.NewStore(""),
 		firstMAC: firstmac.NewStore(""),
 		bpfMgr:   bpfwatch.NewManager(),
@@ -228,10 +225,6 @@ func (s *server) registerRoutes(mux *http.ServeMux) {
 		})
 	})
 
-	// GAP-01 Config Sets
-	mux.HandleFunc("/api/ext/configsets", s.handleConfigSetsList)
-	mux.HandleFunc("/api/ext/configsets/", s.handleConfigSetsAction)
-
 	// GAP-02 Forced Console Policy
 	mux.HandleFunc("/api/ext/users/console-policy", s.handleConsolePolicy)
 
@@ -253,10 +246,6 @@ func (s *server) registerRoutes(mux *http.ServeMux) {
 	// GAP-06 Internal Subnets
 	mux.HandleFunc("/api/ext/subnets", s.handleSubnetsGet)
 	mux.HandleFunc("/api/ext/subnets/", s.handleSubnetsAction)
-
-	// GAP-07 Management IPv6
-	mux.HandleFunc("/api/ext/ipv6", s.handleIPv6Get)
-	mux.HandleFunc("/api/ext/ipv6/", s.handleIPv6Action)
 
 	// GAP-08 / GAP-09 Docker Extensions
 	mux.HandleFunc("/api/ext/docker/", s.handleDockerAction)
@@ -331,318 +320,6 @@ func (s *server) requireUnlockedLabEdit(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 	return u, sess, true
-}
-
-// --- GAP-01: Multi-Config Sets ---
-
-func (s *server) handleConfigSetsList(w http.ResponseWriter, r *http.Request) {
-	_, sess, ok := s.requireUnlockedLabEdit(w, r, true)
-	if !ok {
-		return
-	}
-	res, err := s.cfgSets.List(sess.ID)
-	if err != nil {
-		common.WriteErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	common.WriteOK(w, "config sets", res)
-}
-
-func (s *server) handleConfigSetsAction(w http.ResponseWriter, r *http.Request) {
-	action := strings.TrimPrefix(r.URL.Path, "/api/ext/configsets/")
-	_, sess, ok := s.requireUnlockedLabEdit(w, r, action == "diff" || action == "export_pack")
-	if !ok {
-		return
-	}
-	switch action {
-	case "create", "snapshot":
-		var req struct {
-			Name          string `json:"name"`
-			SeedFromLive  bool   `json:"seed_from_live"`
-		}
-		if err := common.DecodeJSONBody(r, &req); err != nil {
-			common.WriteErr(w, http.StatusBadRequest, "invalid request body")
-			return
-		}
-		var seeds map[string]string
-		if req.SeedFromLive || action == "snapshot" {
-			seeds, _ = s.cfgSets.FetchSessionConfigs(r)
-		}
-		if err := s.cfgSets.CreateSet(sess.ID, req.Name, seeds); err != nil {
-			common.WriteErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		common.WriteOK(w, "config set created", map[string]any{"name": req.Name, "node_count": len(seeds)})
-
-	case "rename":
-		var req struct {
-			OldName string `json:"old_name"`
-			NewName string `json:"new_name"`
-		}
-		if err := common.DecodeJSONBody(r, &req); err != nil {
-			common.WriteErr(w, http.StatusBadRequest, "invalid request body")
-			return
-		}
-		if err := s.cfgSets.RenameSet(sess.ID, req.OldName, req.NewName); err != nil {
-			common.WriteErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		common.WriteOK(w, "config set renamed", req)
-
-	case "delete":
-		var req struct {
-			Name string `json:"name"`
-		}
-		if err := common.DecodeJSONBody(r, &req); err != nil {
-			common.WriteErr(w, http.StatusBadRequest, "invalid request body")
-			return
-		}
-		if err := s.cfgSets.DeleteSet(sess.ID, req.Name); err != nil {
-			common.WriteErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		common.WriteOK(w, "config set deleted", req.Name)
-
-	case "node_set":
-		var req struct {
-			NodeID  string `json:"node_id"`
-			SetName string `json:"set_name"`
-		}
-		if err := common.DecodeJSONBody(r, &req); err != nil {
-			common.WriteErr(w, http.StatusBadRequest, "invalid request body")
-			return
-		}
-		if err := s.cfgSets.SetNodeAssignment(sess.ID, req.NodeID, req.SetName); err != nil {
-			common.WriteErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		common.WriteOK(w, "node config set updated", req)
-
-	case "timeout":
-		var req struct {
-			Timeout int `json:"timeout"`
-		}
-		if err := common.DecodeJSONBody(r, &req); err != nil {
-			common.WriteErr(w, http.StatusBadRequest, "invalid request body")
-			return
-		}
-		if err := s.cfgSets.SetScriptTimeout(sess.ID, req.Timeout); err != nil {
-			common.WriteErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		// Propagate script_timeout directly into active lab nodes so PNETLab honors it on next boot/export.
-		updatedNodes := 0
-		if nodes, nerr := s.cfgSets.FetchSessionNodes(r); nerr == nil {
-			for nid := range nodes {
-				code, _, perr := s.auth.PostUpstreamJSON(r, "/api/labs/session/nodes/edit", map[string]any{
-					"id":             nid,
-					"script_timeout": req.Timeout,
-				})
-				if perr == nil && code < 300 {
-					updatedNodes++
-				}
-			}
-		}
-		common.WriteOK(w, "config script timeout updated", map[string]any{"timeout": req.Timeout, "updated_nodes": updatedNodes})
-
-	case "apply", "tag_apply", "reset":
-		var req struct {
-			Name     string   `json:"name"`
-			Tag      string   `json:"tag"`
-			NodeIDs  []string `json:"node_ids"`
-			Rollback bool     `json:"rollback_pre_apply"`
-		}
-		if err := common.DecodeJSONBody(r, &req); err != nil && !errorsIsEOF(err) {
-			common.WriteErr(w, http.StatusBadRequest, "invalid request body")
-			return
-		}
-		liveCfgs, _ := s.cfgSets.FetchSessionConfigs(r)
-		if action != "reset" {
-			_ = s.cfgSets.SnapshotConfigs(sess.ID, "_pre_apply", liveCfgs)
-		}
-		targetCfgs := make(map[string]string)
-		if action == "reset" {
-			var err error
-			targetCfgs, err = s.cfgSets.ReadSetConfigs(sess.ID, "_pre_apply")
-			if err != nil {
-				common.WriteErr(w, http.StatusBadRequest, err.Error())
-				return
-			}
-		} else {
-			if req.Name != "" {
-				setCfgs, err := s.cfgSets.ReadSetConfigs(sess.ID, req.Name)
-				if err != nil {
-					common.WriteErr(w, http.StatusBadRequest, err.Error())
-					return
-				}
-				for nid, cfg := range setCfgs {
-					targetCfgs[nid] = cfg
-				}
-			} else {
-				listData, err := s.cfgSets.List(sess.ID)
-				if err != nil {
-					common.WriteErr(w, http.StatusBadRequest, err.Error())
-					return
-				}
-				if manifest, ok := listData["manifest"].(configsets.Manifest); ok {
-					baseCfgs, _ := s.cfgSets.ReadSetConfigs(sess.ID, manifest.ActiveSet)
-					for nid, cfg := range baseCfgs {
-						targetCfgs[nid] = cfg
-					}
-					for nid, nodeSet := range manifest.PerNodeSet {
-						if nodeCfgs, cerr := s.cfgSets.ReadSetConfigs(sess.ID, nodeSet); cerr == nil {
-							if cfg, exists := nodeCfgs[nid]; exists {
-								targetCfgs[nid] = cfg
-							}
-						}
-					}
-				}
-			}
-		}
-		nodes, _ := s.cfgSets.FetchSessionNodes(r)
-		filterSet := make(map[string]bool)
-		for _, id := range req.NodeIDs {
-			filterSet[id] = true
-		}
-
-		applied := make([]string, 0)
-		for nid, cfg := range targetCfgs {
-			if len(filterSet) > 0 && !filterSet[nid] {
-				continue
-			}
-			if action == "tag_apply" && req.Tag != "" {
-				n, exists := nodes[nid]
-				if !exists || !configsets.MatchTag(n, req.Tag) {
-					continue
-				}
-			}
-			code, _, perr := s.auth.PostUpstreamJSON(r, "/api/labs/session/configs/edit", map[string]any{
-				"id":   nid,
-				"data": cfg,
-			})
-			if perr == nil && code < 300 {
-				applied = append(applied, nid)
-			}
-		}
-		common.WriteOK(w, fmt.Sprintf("applied %d node configs (0 MB RAM startup slot)", len(applied)), map[string]any{
-			"applied_nodes": applied,
-			"set":           req.Name,
-		})
-
-	case "live_push":
-		var req struct {
-			Name      string   `json:"name"`
-			Tag       string   `json:"tag"`
-			NodeIDs   []string `json:"node_ids"`
-			SaveNVRAM bool     `json:"save_nvram"`
-		}
-		if err := common.DecodeJSONBody(r, &req); err != nil {
-			common.WriteErr(w, http.StatusBadRequest, "invalid request body")
-			return
-		}
-		targetCfgs, err := s.cfgSets.ReadSetConfigs(sess.ID, req.Name)
-		if err != nil {
-			common.WriteErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		nodes, err := s.cfgSets.FetchSessionNodes(r)
-		if err != nil {
-			common.WriteErr(w, http.StatusBadGateway, err.Error())
-			return
-		}
-		filterSet := make(map[string]bool)
-		for _, id := range req.NodeIDs {
-			filterSet[id] = true
-		}
-		targets := make([]configsets.NodeSummary, 0)
-		for _, n := range nodes {
-			if n.Status == 0 {
-				continue
-			}
-			nid := string(n.ID)
-			if len(filterSet) > 0 && !filterSet[nid] {
-				continue
-			}
-			if req.Tag != "" && !configsets.MatchTag(n, req.Tag) {
-				continue
-			}
-			targets = append(targets, n)
-		}
-		results := configsets.PushLiveTelnet(r.Context(), targets, targetCfgs, req.SaveNVRAM)
-		common.WriteOK(w, "live telnet push complete (2-worker capped)", results)
-
-	case "diff":
-		var req struct {
-			LeftSet  string `json:"left_set"`
-			RightSet string `json:"right_set"` // optional; empty compares against live startup configs
-			NodeID   string `json:"node_id"`
-		}
-		if err := common.DecodeJSONBody(r, &req); err != nil {
-			common.WriteErr(w, http.StatusBadRequest, "invalid request body")
-			return
-		}
-		if !common.ValidNodeID(req.NodeID) {
-			common.WriteErr(w, http.StatusBadRequest, "invalid node_id")
-			return
-		}
-		leftMap, err := s.cfgSets.ReadSetConfigs(sess.ID, req.LeftSet)
-		if err != nil {
-			common.WriteErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		var rightText string
-		if req.RightSet == "" || req.RightSet == "_live" {
-			liveMap, _ := s.cfgSets.FetchSessionConfigs(r)
-			rightText = liveMap[req.NodeID]
-		} else {
-			rightMap, err := s.cfgSets.ReadSetConfigs(sess.ID, req.RightSet)
-			if err != nil {
-				common.WriteErr(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			rightText = rightMap[req.NodeID]
-		}
-		diff := configsets.DiffConfigs(leftMap[req.NodeID], rightText)
-		common.WriteOK(w, "config diff computed", diff)
-
-	case "export_pack":
-		name := strings.TrimSpace(r.URL.Query().Get("name"))
-		if !common.ValidSafeName(name) {
-			common.WriteErr(w, http.StatusBadRequest, "invalid or missing ?name= parameter")
-			return
-		}
-		nodes, _ := s.cfgSets.FetchSessionNodes(r)
-		zbytes, err := s.cfgSets.ExportPackZip(sess.ID, name, nodes)
-		if err != nil {
-			common.WriteErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		w.Header().Set("Content-Type", "application/zip")
-		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-configs.zip"`, name))
-		_, _ = w.Write(zbytes)
-
-	case "import_pack":
-		setName := r.URL.Query().Get("name")
-		raw, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
-		if err != nil {
-			common.WriteErr(w, http.StatusBadRequest, "read zip failed")
-			return
-		}
-		nodes, _ := s.cfgSets.FetchSessionNodes(r)
-		warnings, err := s.cfgSets.ImportPackZip(sess.ID, setName, raw, nodes)
-		if err != nil {
-			common.WriteErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		common.WriteOK(w, "config pack imported", map[string]any{"warnings": warnings})
-
-	default:
-		common.WriteErr(w, http.StatusNotFound, "unknown configsets action")
-	}
-}
-
-func errorsIsEOF(err error) bool {
-	return err == io.EOF
 }
 
 // --- GAP-02: Forced Console Policy ---
@@ -812,7 +489,7 @@ func (s *server) refreshFirstMACSession(r *http.Request, sess *auth.LabSession) 
 	}
 	sessMap := make(map[string]firstmac.NodeMACs)
 	if len(doc.Nodes) > 0 {
-		nodes, err := s.cfgSets.FetchSessionNodes(r)
+		nodes, err := s.auth.FetchSessionNodes(r)
 		if err != nil {
 			return
 		}
@@ -1043,54 +720,6 @@ func (s *server) handleSubnetsAction(w http.ResponseWriter, r *http.Request) {
 
 	default:
 		common.WriteErr(w, http.StatusNotFound, "unknown subnets action")
-	}
-}
-
-// --- GAP-07: IPv6 Management Interface ---
-
-func (s *server) handleIPv6Get(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAdmin(w, r); !ok {
-		return
-	}
-	common.WriteOK(w, "ipv6 management state", netadmin.LiveIPv6Status(r.Context()))
-}
-
-func (s *server) handleIPv6Action(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAdmin(w, r); !ok {
-		return
-	}
-	action := strings.TrimPrefix(r.URL.Path, "/api/ext/ipv6/")
-	switch action {
-	case "apply", "confirm":
-		raw, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
-		cmd := exec.CommandContext(r.Context(), s.extctl, "net", "ipv6-"+action)
-		cmd.Stdin = strings.NewReader(string(raw))
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			common.WriteErr(w, http.StatusBadRequest, strings.TrimSpace(string(out)))
-			return
-		}
-		var parsed any
-		_ = json.Unmarshal(out, &parsed)
-		if parsed == nil {
-			parsed = strings.TrimSpace(string(out))
-		}
-		common.WriteOK(w, "ipv6 "+action+" complete", parsed)
-
-	case "tls-san":
-		var req struct {
-			Addresses []string `json:"addresses"`
-		}
-		_ = common.DecodeJSONBody(r, &req)
-		out, err := exec.CommandContext(r.Context(), s.extctl, "net", "ipv6-tls-san", strings.Join(req.Addresses, ",")).CombinedOutput()
-		if err != nil {
-			common.WriteErr(w, http.StatusBadRequest, strings.TrimSpace(string(out)))
-			return
-		}
-		common.WriteOK(w, "updated HTTPS certificate SANs cleanly", strings.TrimSpace(string(out)))
-
-	default:
-		common.WriteErr(w, http.StatusNotFound, "unknown ipv6 action")
 	}
 }
 

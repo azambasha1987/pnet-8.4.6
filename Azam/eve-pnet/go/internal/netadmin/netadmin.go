@@ -18,35 +18,19 @@ import (
 const (
 	DaemonJSONPath      = "/etc/docker/daemon.json"
 	UdhcpdConfPath      = "/etc/udhcpd-pnet.conf"
-	InterfacesPath      = "/etc/network/interfaces"
-	IPv6DropInPath      = "/etc/network/interfaces.d/90-eve-pnet-ipv6"
-	IPv6SysctlPath      = "/etc/sysctl.d/98-eve-pnet-ipv6.conf"
 	DefaultNetStatePath = common.DataRoot + "/network-state.json"
 )
 
-// SubnetsConfig holds customizable internal PNETLab infrastructure subnets (GAP-06).
+// SubnetsConfig holds customizable nat0 subnet & satellite collision targets (GAP-06).
 type SubnetsConfig struct {
-	Nat0CIDR      string   `json:"nat0_cidr"`   // e.g. "10.0.137.0/24" (gateway .254)
-	Nat0DNS       string   `json:"nat0_dns"`    // e.g. "8.8.8.8"
-	Docker0BIP    string   `json:"docker0_bip"` // e.g. "172.17.0.1/16"
-	DockerPool    string   `json:"docker_pool"` // e.g. "10.177.0.0/16"
-	Wg0CIDR       string   `json:"wg0_cidr"`    // e.g. "10.250.250.0/24"
-	SatelliteIPs  []string `json:"satellite_ips,omitempty"`
+	Nat0CIDR     string   `json:"nat0_cidr"` // e.g. "10.0.137.0/24" (gateway .254)
+	Nat0DNS      string   `json:"nat0_dns"`  // e.g. "8.8.8.8"
+	SatelliteIPs []string `json:"satellite_ips,omitempty"`
 }
 
-// IPv6Config holds pnet0 dual-stack management settings (GAP-07).
-type IPv6Config struct {
-	Mode       string `json:"mode"` // "disabled" | "slaac" | "dhcpv6" | "static"
-	Address    string `json:"address,omitempty"` // CIDR e.g. "2001:db8::10/64"
-	Gateway    string `json:"gateway,omitempty"`
-	DNS        string `json:"dns,omitempty"`
-	UpdatedAt  string `json:"updated_at,omitempty"`
-}
-
-// NetworkState is persisted on disk so boot/docker reconciliation restores user config safely.
+// NetworkState is persisted on disk so boot/docker reconciliation restores custom nat0 config safely.
 type NetworkState struct {
 	Subnets SubnetsConfig `json:"subnets"`
-	IPv6    IPv6Config    `json:"ipv6"`
 }
 
 // RouteEntry describes an existing route or bridge CIDR used for collision detection.
@@ -73,20 +57,13 @@ func LoadState(path string) NetworkState {
 	if err := common.ReadJSONFile(path, &st); err != nil {
 		return NetworkState{
 			Subnets: SubnetsConfig{
-				Nat0CIDR:   "10.0.137.0/24",
-				Nat0DNS:    "8.8.8.8",
-				Docker0BIP: "172.17.0.1/16",
-				DockerPool: "10.177.0.0/16",
-				Wg0CIDR:    "10.250.250.0/24",
+				Nat0CIDR: "10.0.137.0/24",
+				Nat0DNS:  "8.8.8.8",
 			},
-			IPv6: IPv6Config{Mode: "disabled"},
 		}
 	}
 	if st.Subnets.Nat0CIDR == "" {
 		st.Subnets.Nat0CIDR = "10.0.137.0/24"
-	}
-	if st.IPv6.Mode == "" {
-		st.IPv6.Mode = "disabled"
 	}
 	return st
 }
@@ -189,45 +166,6 @@ func DiscoverHostRoutes(ctx context.Context, daemonJSONPath string, satIPs []str
 	return routes
 }
 
-// MergeDockerDaemonJSON safely merges bip and default-address-pools into daemon.json
-// without clobbering Azam-Patches log-driver ("local"), storage-driver ("overlay2"), or live-restore.
-func MergeDockerDaemonJSON(path, bipCIDR, poolBaseCIDR string) error {
-	if path == "" {
-		path = DaemonJSONPath
-	}
-	doc := make(map[string]any)
-	if b, err := os.ReadFile(path); err == nil && len(b) > 0 {
-		if err := json.Unmarshal(b, &doc); err != nil {
-			return fmt.Errorf("parse %s: %w", path, err)
-		}
-	}
-	if bipCIDR != "" {
-		p, err := netip.ParsePrefix(strings.TrimSpace(bipCIDR))
-		if err != nil || !p.Addr().Is4() {
-			return fmt.Errorf("invalid IPv4 docker0 bip '%s'", bipCIDR)
-		}
-		// If user passed network address (e.g. 172.18.0.0/16), automatically promote .1 gateway for Docker bip.
-		addr := p.Addr()
-		netAddr := p.Masked().Addr()
-		if addr == netAddr {
-			raw := netAddr.As4()
-			raw[3] = 1
-			addr = netip.AddrFrom4(raw)
-		}
-		doc["bip"] = fmt.Sprintf("%s/%d", addr.String(), p.Bits())
-	}
-	if poolBaseCIDR != "" {
-		pp, err := netip.ParsePrefix(strings.TrimSpace(poolBaseCIDR))
-		if err != nil || !pp.Addr().Is4() || pp.Bits() > 22 {
-			return fmt.Errorf("invalid docker address-pool base '%s' (must be IPv4 prefix <= /22)", poolBaseCIDR)
-		}
-		doc["default-address-pools"] = []map[string]any{
-			{"base": pp.Masked().String(), "size": 24},
-		}
-	}
-	return common.AtomicWriteJSON(path, doc, 0o644)
-}
-
 // RenderUdhcpdConf rewrites /etc/udhcpd-pnet.conf for a custom IPv4 nat0 subnet (e.g. 10.0.138.0/24 -> gw .254, pool .10-.240).
 func RenderUdhcpdConf(existing string, cidr, dnsServer string) (string, string, string, error) {
 	p, err := netip.ParsePrefix(strings.TrimSpace(cidr))
@@ -318,105 +256,8 @@ func RenderUdhcpdConf(existing string, cidr, dnsServer string) (string, string, 
 	return strings.TrimRight(strings.Join(out, "\n"), "\n") + "\n", gwCIDR, masked.String(), nil
 }
 
-// RenderIPv6DropIn generates /etc/network/interfaces.d/90-eve-pnet-ipv6 safely WITHOUT
-// touching /etc/network/interfaces pnet0 IPv4 stanza (so pnetlab-netcfg.sh single-stanza check never fails).
-func RenderIPv6DropIn(cfg IPv6Config) (string, string, error) {
-	mode := strings.ToLower(strings.TrimSpace(cfg.Mode))
-	if mode == "" {
-		mode = "disabled"
-	}
-	var stanza strings.Builder
-	var sysctl strings.Builder
-
-	stanza.WriteString("# Managed by eve-pnet (GAP-07). Placed in interfaces.d to preserve pnetlab-netcfg compatibility.\n")
-	sysctl.WriteString("# Managed by eve-pnet (GAP-07). Never modifies zz-pnetlab-qemu.conf.\n")
-
-	switch mode {
-	case "disabled":
-		sysctl.WriteString("net.ipv6.conf.all.disable_ipv6 = 1\n")
-		sysctl.WriteString("net.ipv6.conf.default.disable_ipv6 = 1\n")
-		return stanza.String(), sysctl.String(), nil
-	case "slaac":
-		stanza.WriteString("iface pnet0 inet6 auto\n    accept_ra 1\n")
-		sysctl.WriteString("net.ipv6.conf.all.disable_ipv6 = 0\n")
-		sysctl.WriteString("net.ipv6.conf.default.disable_ipv6 = 0\n")
-		sysctl.WriteString("net.ipv6.conf.pnet0.accept_ra = 2\n")
-		return stanza.String(), sysctl.String(), nil
-	case "dhcpv6":
-		stanza.WriteString("iface pnet0 inet6 dhcp\n")
-		sysctl.WriteString("net.ipv6.conf.all.disable_ipv6 = 0\n")
-		sysctl.WriteString("net.ipv6.conf.default.disable_ipv6 = 0\n")
-		return stanza.String(), sysctl.String(), nil
-	case "static":
-		pfx, err := netip.ParsePrefix(strings.TrimSpace(cfg.Address))
-		if err != nil || !pfx.Addr().Is6() {
-			return "", "", fmt.Errorf("invalid IPv6 CIDR address '%s'", cfg.Address)
-		}
-		stanza.WriteString("iface pnet0 inet6 static\n")
-		stanza.WriteString(fmt.Sprintf("    address %s/%d\n", pfx.Addr().String(), pfx.Bits()))
-		if strings.TrimSpace(cfg.Gateway) != "" {
-			gw, err := netip.ParseAddr(strings.TrimSpace(cfg.Gateway))
-			if err != nil || !gw.Is6() {
-				return "", "", fmt.Errorf("invalid IPv6 gateway '%s'", cfg.Gateway)
-			}
-			stanza.WriteString(fmt.Sprintf("    gateway %s\n", gw.String()))
-		}
-		if strings.TrimSpace(cfg.DNS) != "" {
-			stanza.WriteString(fmt.Sprintf("    dns-nameservers %s\n", strings.TrimSpace(cfg.DNS)))
-		}
-		sysctl.WriteString("net.ipv6.conf.all.disable_ipv6 = 0\n")
-		sysctl.WriteString("net.ipv6.conf.default.disable_ipv6 = 0\n")
-		return stanza.String(), sysctl.String(), nil
-	default:
-		return "", "", fmt.Errorf("unsupported IPv6 mode '%s'", mode)
-	}
-}
-
-// LiveIPv6Status inspects live pnet0 IPv6 addresses from the kernel for UI mismatch banners.
-func LiveIPv6Status(ctx context.Context) map[string]any {
-	out, _ := exec.CommandContext(ctx, "ip", "-6", "-o", "addr", "show", "dev", "pnet0").Output()
-	var global []string
-	var linkLocal []string
-	for _, ln := range strings.Split(string(out), "\n") {
-		fields := strings.Fields(ln)
-		for i := 0; i < len(fields)-1; i++ {
-			if fields[i] == "inet6" {
-				addr := fields[i+1]
-				if strings.HasPrefix(addr, "fe80:") {
-					linkLocal = append(linkLocal, addr)
-				} else {
-					global = append(global, addr)
-				}
-			}
-		}
-	}
-	return map[string]any{
-		"global":     global,
-		"link_local": linkLocal,
-		"state":      LoadState(""),
-	}
-}
-
-// EnsureInterfacesIncludesD verifies `/etc/network/interfaces` includes `/etc/network/interfaces.d/*`
-// without adding any `iface pnet0` stanza to the main file.
-func EnsureInterfacesIncludesD(interfacesPath string) error {
-	if interfacesPath == "" {
-		interfacesPath = InterfacesPath
-	}
-	b, err := os.ReadFile(interfacesPath)
-	if err != nil {
-		return err
-	}
-	txt := string(b)
-	if strings.Contains(txt, "/etc/network/interfaces.d") {
-		return nil
-	}
-	updated := strings.TrimRight(txt, "\n") + "\n\nsource /etc/network/interfaces.d/*\n"
-	return common.AtomicWriteFile(interfacesPath, []byte(updated), 0o644)
-}
-
 // ArmDeadManRevert schedules a 60s transient systemd timer that automatically runs
-// rollbackCmd if the browser does not confirm connectivity within 60 seconds.
+// revert-pending if the browser does not confirm connectivity within 60 seconds.
 func ArmDeadManRevert(ctx context.Context, unitName string) error {
 	_ = CancelDeadManRevert(ctx, unitName)
 	cmd := exec.CommandContext(ctx, "systemd-run",
@@ -438,25 +279,9 @@ func EnsureParentDir(p string) error {
 	return os.MkdirAll(filepath.Dir(p), 0o755)
 }
 
-// ReconcileNatAndIPv6 re-applies persisted custom nat0 / pnet0 IPv6 rules cleanly after
-// pnetlab-ovfstartup.service or docker.service Restart / pnet-fwd-reconcile.sh.
-func ReconcileNatAndIPv6(ctx context.Context, statePath string) error {
+// ReconcileNat re-applies persisted custom nat0 rules cleanly after pnetlab-ovfstartup.service or docker.service Restart.
+func ReconcileNat(ctx context.Context, statePath string) error {
 	st := LoadState(statePath)
-
-	// Re-assert IPv6 sysctl after ovfstartup.sh (which may have forced disable_ipv6=1).
-	if st.IPv6.Mode != "" && st.IPv6.Mode != "disabled" {
-		_ = exec.CommandContext(ctx, "sysctl", "-p", IPv6SysctlPath).Run()
-		if st.IPv6.Mode == "static" && st.IPv6.Address != "" {
-			if pfx, perr := netip.ParsePrefix(strings.TrimSpace(st.IPv6.Address)); perr == nil && pfx.Addr().Is6() {
-				_ = exec.CommandContext(ctx, "ip", "-6", "addr", "replace", pfx.String(), "dev", "pnet0").Run()
-				if strings.TrimSpace(st.IPv6.Gateway) != "" {
-					_ = exec.CommandContext(ctx, "ip", "-6", "route", "replace", "default", "via", strings.TrimSpace(st.IPv6.Gateway), "dev", "pnet0").Run()
-				}
-			}
-		} else if _, err := os.Stat(IPv6DropInPath); err == nil {
-			_ = exec.CommandContext(ctx, "sysctl", "-w", "net.ipv6.conf.pnet0.accept_ra=2").Run()
-		}
-	}
 
 	// Re-assert nat0 subnet & MASQUERADE/PNETLAB-FWD rules when configured or reverting to stock.
 	if st.Subnets.Nat0CIDR != "" {

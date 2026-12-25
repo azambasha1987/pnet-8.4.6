@@ -29,7 +29,7 @@ _HEADLESS_MIGRATE_TEMPLATES = {"ise", "fmc7", "ftd7"}
 _GRAPHICAL_TUNE_TEMPLATES = {"win", "win10", "win11", "winserver", "silverorch", "versadir", "cwificlient", "wificlient", "linux"}
 _CPU_INJECT_TEMPLATES = {
     "ise", "fmc7", "ftd7", "asav",
-    "cat9kvuadp", "cat9kvq200",
+    "cat9kv", "cat9kvuadp", "cat9kvq200",
     "catmanager", "catcontrol", "catvalid",
     "silveredge", "silverorch",
     "c9800cl", "vwlc", "cvap", "cvapvw", "cwificlient", "wificlient", "wifiap", "wifista",
@@ -312,7 +312,7 @@ def optimize_template_file(file_path):
                     new_content = re.sub(r"^(qemu_options:)", 'eth_format: "Gi{0}/{0-3}"\n\\1', new_content, count=1, flags=re.MULTILINE)
         elif t_lc == "asav":
             new_content = _ensure_scalar_key(new_content, "shutdown", "1", before_key="qemu_arch")
-        elif t_lc in ("cat9kvuadp", "cat9kvq200"):
+        elif t_lc in ("cat9kv", "cat9kvuadp", "cat9kvq200"):
             new_content = re.sub(r"^(cpulimit:[ \t]*)1([ \t]*(?:#.*)?)$", r"\g<1>0\2", new_content, count=1, flags=re.MULTILINE)
             new_content = _ensure_scalar_key(new_content, "shutdown", "1", before_key="qemu_arch")
         elif t_lc == "nxosv9k":
@@ -348,10 +348,7 @@ def optimize_template_file(file_path):
                 new_content = re.sub(r"^(ram:[ \t]*)(?:28762|16384)([ \t]*(?:#.*)?)$", r"\g<1>8192\2", new_content, count=1, flags=re.MULTILINE)
                 new_content = re.sub(r"^(cpu:[ \t]*)4([ \t]*(?:#.*)?)$", r"\g<1>2\2", new_content, count=1, flags=re.MULTILINE)
             elif t_lc == "ftd7":
-                # FTDv 10.0.0 stalls indefinitely in post-EULA Snort3/DPDK init with cpu<=2; enforce cpu: 4.
                 # Label slots 0..7 so index 2 clearly reflects FTDv GigabitEthernet0/0 (Bug 30).
-                new_content = re.sub(r"^(ram:[ \t]*)16384([ \t]*(?:#.*)?)$", r"\g<1>8192\2", new_content, count=1, flags=re.MULTILINE)
-                new_content = re.sub(r"^(cpu:[ \t]*)[12]([ \t]*(?:#.*)?)$", r"\g<1>4\2", new_content, count=1, flags=re.MULTILINE)
                 new_content = _set_ftd7_eth_names(new_content)
             new_content = re.sub(r"^(console:[ \t]*)[\"']?vnc[\"']?([ \t]*(?:#.*)?)$", r"\g<1>telnet\2", new_content, count=1, flags=re.MULTILINE)
             new_content = re.sub(r"^\s*qemu_version:[ \t]*[\"']?(?:2\.12\.0|4\.1\.0|5\.2\.0)[\"']?[ \t]*(?:#.*)?\r?\n", "", new_content, count=1, flags=re.MULTILINE)
@@ -385,7 +382,7 @@ def optimize_template_file(file_path):
         elif t_lc == "linux":
             new_content = re.sub(r"^(ram:[ \t]*)4096([ \t]*(?:#.*)?)$", r"\g<1>2048\2", new_content, count=1, flags=re.MULTILINE)
 
-        if t_lc in (_SDWAN_TEMPLATES | _WLC_WIFI_TEMPLATES | {"cat9kvuadp", "cat9kvq200", "viosl2", "vios", "linux"}):
+        if t_lc in (_SDWAN_TEMPLATES | _WLC_WIFI_TEMPLATES | {"cat9kv", "cat9kvuadp", "cat9kvq200", "viosl2", "vios", "linux"}):
             new_content = re.sub(r"^\s*qemu_version:[ \t]*[\"']?(?:2\.4\.0|2\.12\.0|3\.1\.0|4\.1\.0|5\.2\.0)[\"']?[ \t]*(?:#.*)?\r?\n", "", new_content, count=1, flags=re.MULTILINE)
         if t_lc in _VMXNET3_TO_VIRTIO_TEMPLATES:
             new_content = re.sub(r"^(qemu_nic:[ \t]*)[\"']?vmxnet3[\"']?([ \t]*(?:#.*)?)$", r"\g<1>virtio-net-pci\2", new_content, count=1, flags=re.MULTILINE)
@@ -507,15 +504,11 @@ def optimize_device_templates(template_root=TEMPLATE_ROOT):
 
 
 def optimize_misc_templates(template_root=TEMPLATE_ROOT):
-    """Optimize non-QEMU templates (iol.yml ram 1024->512, netdevops.yml ram 4096->2048, splunk.yml docker_shell)."""
+    """Optimize non-QEMU templates (iol.yml ram 1024->512, netdevops.yml ram 4096->2048)."""
     changed_n = 0
     rules = {
         "iol.yml": (r"^(ram:[ \t]*)1024([ \t]*(?:#.*)?)$", r"\g<1>512\2"),
         "netdevops.yml": (r"^(ram:[ \t]*)4096([ \t]*(?:#.*)?)$", r"\g<1>2048\2"),
-        "splunk.yml": (
-            r"^(docker_shell:[ \t]*[^\n]*?);[ \t]*su -s /bin/sh splunk -c '/opt/splunk/bin/splunk status'",
-            r"\g<1>; /opt/splunk/bin/splunk status",
-        ),
     }
     for arch_dir in ("intel", "amd"):
         adir = os.path.join(template_root, arch_dir)

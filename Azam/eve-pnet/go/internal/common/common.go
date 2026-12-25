@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-// Core paths aligned with pnetlab-go 8.4.1resolute1 + Azam-Patches isolation rules.
+// Core paths aligned with pnetlab-go 8.4.6resolute1 + Azam/Patches isolation rules.
 const (
 	DataRoot       = "/opt/unetlab/data/eve-pnet"
 	LabsRoot       = "/opt/unetlab/labs"

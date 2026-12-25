@@ -826,11 +826,18 @@ def test_opt18_vios_noshut_and_config_scripts():
                     return False, "createdosdisk.sh unexpectedly altered viosl2 ios_config.txt"
 
     # Verify all config_*.py scripts guard against unbounded bare-except EOF spin in while var == -1 loops
+    # and compile with zero Python 3.12+ SyntaxWarnings.
+    import warnings as _warn
     for cfg_p in glob.glob("/opt/unetlab/config_scripts/config_*.py"):
         with open(cfg_p, "r", encoding="utf-8", errors="ignore") as f:
             csrc = f.read()
         if "pexpect" in csrc and re.search(r"^[ \t]*while[ \t]+([A-Za-z_]\w*)[ \t]*==[ \t]*-1[ \t]*:[\s\S]{1,500}?^[ \t]*except[ \t]*:\s*\n[ \t]*\1[ \t]*=[ \t]*-1\b", csrc, re.M):
             return False, f"{cfg_p} still contains unbounded bare-except pexpect.EOF spin loop"
+        with _warn.catch_warnings(record=True) as wlist:
+            _warn.simplefilter("always", SyntaxWarning)
+            compile(csrc, cfg_p, "exec")
+            if wlist:
+                return False, f"{cfg_p} emits SyntaxWarning: {wlist[0].message}"
 
     try:
         import yaml as _yaml
@@ -1390,20 +1397,9 @@ def test_opt21_wlc_and_ap_optimization():
     return True, "WLC/AP/WiFi templates, wrapper clamping/FPR/CPU, non-blocking flock, debounce & config_cat9kv verified"
 
 
-def test_opt22_ftd7_cidata_and_cluster_placement_fixes():
-    """Test 21: Verify Bugs 13-17 fixes (ftd7 cpu=4, cVAP empty config.iso heal, cluster_host XML sync, overlay parity)."""
-    # 1. Verify ftd7.yml keeps cpu: 4 (not downgraded to cpu: 2)
-    ftd_paths = glob.glob("/opt/unetlab/html/templates/*/ftd7.yml")
-    if not ftd_paths:
-        return False, "No ftd7.yml template found"
-    for fp in ftd_paths:
-        with open(fp, "r", encoding="utf-8", errors="ignore") as f:
-            raw = f.read()
-        m_cpu = re.search(r"(?m)^cpu:\s*(\d+)", raw)
-        if not m_cpu or int(m_cpu.group(1)) < 4:
-            return False, f"{fp} has cpu={m_cpu.group(1) if m_cpu else 'missing'} (< 4 hangs FTDv 10.0.0 init)"
-
-    # 2. Verify pnet-qemu-wrapper repacks empty config.iso + adds WLC_DHCP_OPT43=1 cleanly
+def test_opt22_cidata_and_cluster_placement_fixes():
+    """Test 21: Verify Bugs 16 & 17 fixes (cVAP empty config.iso heal, cluster_host XML sync, overlay parity)."""
+    # 1. Verify pnet-qemu-wrapper repacks empty config.iso + adds WLC_DHCP_OPT43=1 cleanly
     wrapper = "/usr/local/bin/pnet-qemu-wrapper"
     if not shutil.which("genisoimage") and not shutil.which("mkisofs"):
         return False, "Neither genisoimage nor mkisofs available for cidata test"
@@ -1443,7 +1439,7 @@ def test_opt22_ftd7_cidata_and_cluster_placement_fixes():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     if getattr(mod, "SANITIZER_VERSION", 0) < 9 or not hasattr(mod, "_get_db_placements"):
-        return False, "sanitize-labs.py missing Bug 15 cluster_host reconciler (v9+)"
+        return False, "sanitize-labs.py missing Bug 17 cluster_host reconciler (v9+)"
     with tempfile.TemporaryDirectory() as dbdir:
         import sqlite3
         dbp = os.path.join(dbdir, "pnetlab.db")
@@ -1465,11 +1461,11 @@ def test_opt22_ftd7_cidata_and_cluster_placement_fixes():
             if open(s1, "rb").read() != open(s2, "rb").read():
                 return False, f"Drift detected between {s1} and {s2}"
 
-    return True, "ftd7 cpu=4, cVAP empty config.iso + OPT43 self-heal, cluster_host DB<->XML sync & overlay parity verified"
+    return True, "cVAP empty config.iso + OPT43 self-heal, cluster_host DB<->XML sync & overlay parity verified"
 
 
 def test_opt23_windows_kvm_hv_optimization():
-    """Test 22: Verify Windows Hyper-V enlightenments and template tuning (Bug 20)."""
+    """Test 22: Verify Windows Hyper-V enlightenments and template tuning (Bug 19)."""
     for arch in ("intel", "amd"):
         for tname in ("win.yml", "win10.yml", "win11.yml", "winserver.yml"):
             tp = f"/opt/unetlab/html/templates/{arch}/{tname}"
@@ -1561,69 +1557,21 @@ def test_opt24_ebtables_gw_guard():
     return True, "ebtables PNETLAB-GW-GUARD (192.168.1.1 ARP/IP + UDP/67) script & live filter verified"
 
 
-def test_opt25_imgsync_perms_and_telemetryd():
-    """Test 24: Verify /opt/unetlab 0755, pnet-imgsync.sh Docker sync guard & telemetryd DB (Bug 21)."""
-    for dpath in ("/opt/unetlab", "/opt/unetlab/addons", "/opt/unetlab/addons/docker"):
-        if os.path.isdir(dpath):
-            mode = os.stat(dpath).st_mode & 0o777
-            if (mode & 0o755) != 0o755:
-                return False, f"{dpath} mode {oct(mode)} lacks 0755 access (Bug 21 regression)"
-
-    imgsync = "/opt/unetlab/scripts/pnet-imgsync.sh"
-    if not os.path.isfile(imgsync):
-        return False, f"{imgsync} missing"
-    src = open(imgsync, "r", encoding="utf-8", errors="ignore").read()
-    has_patch_guard = "--chmod=D0755,F0644" in src and 'chmod 0755 "$STAGE"' in src
-    has_native_dot = '"$STAGE/./$DST_REL"' in src
-    if not has_patch_guard and not has_native_dot:
-        return False, f"{imgsync} missing Bug 21 --chmod=D0755,F0644 / stage-dot rsync guard"
-
-    # Mock rsync behavioral test verifying staging permissions do not produce 0700 dst_root
-    if shutil.which("rsync"):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            stage = os.path.join(tmpdir, "stage")
-            dst = os.path.join(tmpdir, "dst")
-            os.makedirs(stage, mode=0o700)
-            os.makedirs(os.path.join(stage, "addons", "docker"), exist_ok=True)
-            tar_p = os.path.join(stage, "addons", "docker", "mock.tar")
-            with open(tar_p, "wb") as tf:
-                tf.write(b"mock")
-            os.chmod(tar_p, 0o600)
-            os.makedirs(dst, mode=0o755)
-            for sd in (stage, os.path.join(stage, "addons"), os.path.join(stage, "addons", "docker")):
-                os.chmod(sd, 0o755)
-            os.chmod(tar_p, 0o644)
-            subprocess.run(
-                ["rsync", "-a", "-R", "--chmod=D0755,F0644", "addons/docker/mock.tar", dst],
-                cwd=stage, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=15
-            )
-            dst_mode = os.stat(dst).st_mode & 0o777
-            if (dst_mode & 0o755) != 0o755:
-                return False, f"Mock rsync degraded target dir mode to {oct(dst_mode)}"
-
+def test_opt25_telemetryd_health():
+    """Test 24: Verify pnq-telemetryd DB read/write health."""
     ok_ta, out_ta = run_cmd(["systemctl", "is-active", "pnq-telemetryd.service"])
     if ok_ta and out_ta == "active":
         ok_j, out_j = run_cmd(["journalctl", "-u", "pnq-telemetryd.service", "-n", "20", "--no-pager"])
         if ok_j and "attempt to write a readonly database" in out_j:
-            # Verify whether error occurred in the latest startup or still fails now
             ok_j_recent, out_jr = run_cmd(["journalctl", "-u", "pnq-telemetryd.service", "--since", "5 minutes ago", "--no-pager"])
             if ok_j_recent and "attempt to write a readonly database" in out_jr:
                 return False, f"pnq-telemetryd reported recent readonly database error: {out_jr}"
 
-    return True, "/opt/unetlab 0755, pnet-imgsync.sh Docker sync guard & telemetryd verified"
+    return True, "pnq-telemetryd telemetry DB health verified"
 
 
-def test_opt26_docker_watcher_and_execd_parity():
-    """Test 25: Verify docker_image_watcher.sh ownership fix & upstream config script parity (Bug 22)."""
-    watcher = "/opt/unetlab/config_scripts/docker_image_watcher.sh"
-    if not os.path.isfile(watcher):
-        return False, f"{watcher} missing"
-    src = open(watcher, "r", encoding="utf-8", errors="ignore").read()
-    if "chown -R pnet:pnet" in src:
-        return False, f"{watcher} still uses nonexistent pnet:pnet user (Bug 22)"
-    if "chown -R root:www-data" not in src and "pnet-host-tuning" not in src:
-        return False, f"{watcher} missing root:www-data rule or 8.4.6 pnet-host-tuning delegate"
-
+def test_opt26_config_scripts_parity():
+    """Test 25: Verify hardened config_scripts overlay parity."""
     pkg_ov = "/usr/local/lib/pnet-azam-patches/overlays"
     if os.path.isdir(pkg_ov):
         for fname in ("config_vios.py", "config_viosl2.py", "config_asav.py", "config_vtedge.py", "config_c8000vcm.py", "config_csr1000v.py", "config_cat9kv.py"):
@@ -1633,11 +1581,11 @@ def test_opt26_docker_watcher_and_execd_parity():
                 if open(sp, "rb").read() != open(dp, "rb").read():
                     return False, f"Config overlay drift on {dp}"
 
-    return True, "docker_image_watcher.sh root:www-data & config_scripts overlay parity verified"
+    return True, "config_scripts overlay parity verified"
 
 
 def test_opt27_templates_prep_and_iol_nvram():
-    """Test 26: Verify vios/ftd7/cat9k*/asav/docker templates, cat9k prep XML & 8.4.x IOL NVRAM scripts (Bugs 24,28,29,30,31)."""
+    """Test 26: Verify vios/ftd7/cat9k*/asav/docker templates, cat9k prep XML & 8.4.x IOL NVRAM scripts (Bugs 21,25,26,27,28)."""
     try:
         import yaml as _yaml
     except ImportError:
@@ -1647,6 +1595,7 @@ def test_opt27_templates_prep_and_iol_nvram():
         ("intel/vios.yml", {"qemu_nic": "e1000", "shutdown": 1}),
         ("intel/viosl2.yml", {"qemu_nic": "e1000", "shutdown": 1}),
         ("intel/asav.yml", {"shutdown": 1}),
+        ("intel/cat9kv.yml", {"shutdown": 1, "cpulimit": 0}),
         ("intel/cat9kvuadp.yml", {"shutdown": 1}),
         ("intel/cat9kvq200.yml", {"shutdown": 1}),
         ("intel/c9800cl.yml", {"shutdown": 1}),
@@ -1682,12 +1631,12 @@ def test_opt27_templates_prep_and_iol_nvram():
         if not isinstance(en, list) or len(en) < 4 or "Gi0/0" not in str(en[2]):
             return False, f"{ftd_p} eth_name missing FTDv Gi0/0 Data1 mapping at eth2: {en}"
 
-    for c9 in ("prep_cat9kvuadp.sh", "init_cat9kvuadp.sh", "prep_cat9kvq200.sh", "init_cat9kv.sh"):
+    for c9 in ("prep_cat9kv.sh", "init_cat9kv.sh", "prep_cat9kvuadp.sh", "init_cat9kvuadp.sh", "prep_cat9kvq200.sh", "init_cat9kvq200.sh"):
         c9p = f"/opt/unetlab/config_scripts/{c9}"
         if os.path.isfile(c9p):
             c9src = open(c9p, "r", encoding="utf-8", errors="ignore").read()
             if "$(seq 1 25)" in c9src and "<port_count>25</port_count>" not in c9src:
-                return False, f"{c9p} has $(seq 1 25) without <port_count>25</port_count> (Bug 28)"
+                return False, f"{c9p} has $(seq 1 25) without <port_count>25</port_count> (Bug 25)"
 
     fix_iol = "/opt/unetlab/scripts/fix_iol_nvram.sh"
     rec_iol = "/opt/unetlab/scripts/recover_iol_nvram.sh"
@@ -1696,13 +1645,13 @@ def test_opt27_templates_prep_and_iol_nvram():
             return False, f"{ip} missing or not executable"
         isrc = open(ip, "r", encoding="utf-8", errors="ignore").read()
         if "[0-9]+/[0-9]+/nvram_" not in isrc and "([0-9]+/[0-9]+|" not in isrc:
-            return False, f"{ip} missing 8.4.x numeric /tmp/<session>/<node_session> regex (Bug 31)"
+            return False, f"{ip} missing 8.4.x numeric /tmp/<session>/<node_session> regex (Bug 28)"
 
     return True, "Templates (vios/ftd7/asav/cat9k/docker), cat9k XML port_count & 8.4.x IOL NVRAM scripts verified"
 
 
 def test_opt28_sanitizer_v11_and_master_orphan_reaper():
-    """Test 27: Verify sanitizer v11 IOL VTP transparent + lock GC (Bugs 26,31) & Master IOL orphan logic (Bug 25)."""
+    """Test 27: Verify sanitizer v11 IOL VTP transparent + lock GC (Bugs 23,28) & Master IOL orphan logic (Bug 22)."""
     san_path = "/usr/local/bin/pnet-sanitize-labs.py"
     spec = importlib.util.spec_from_file_location("pnet_san_v11", san_path)
     mod = importlib.util.module_from_spec(spec)
@@ -1759,7 +1708,7 @@ def test_opt28_sanitizer_v11_and_master_orphan_reaper():
     mod_o = importlib.util.module_from_spec(spec_o)
     spec_o.loader.exec_module(mod_o)
     if not hasattr(mod_o, "find_master_iol_orphans") or not hasattr(mod_o, "_get_master_running_iol_sessions"):
-        return False, f"{orphan_py} missing Master safe IOL orphan reaper functions (Bug 25)"
+        return False, f"{orphan_py} missing Master safe IOL orphan reaper functions (Bug 22)"
     import sqlite3 as _sq
     with tempfile.TemporaryDirectory() as dbd:
         db_p = os.path.join(dbd, "pnetlab.db")
@@ -1784,6 +1733,7 @@ def test_opt29_pending_templates_and_wrapper():
         return False, "PyYAML missing"
 
     checks = [
+        ("intel/cat9kv.yml", {"ram": 18432, "cpulimit": 0, "shutdown": 1, "qemu_nic": "virtio-net-pci"}),
         ("intel/cat9kvuadp.yml", {"ram": 18432, "cpulimit": 0, "shutdown": 1, "qemu_nic": "virtio-net-pci"}),
         ("intel/cat9kvq200.yml", {"ram": 18432, "cpulimit": 0, "shutdown": 1, "qemu_nic": "virtio-net-pci"}),
         ("intel/asav.yml", {"ram": 2048, "cpu": 1, "shutdown": 1, "qemu_nic": "virtio-net-pci"}),
@@ -1799,11 +1749,11 @@ def test_opt29_pending_templates_and_wrapper():
         for k, v in expected.items():
             if data.get(k) != v:
                 return False, f"{fp} {k}={data.get(k)!r}, expected {v!r}"
-        if rel in ("intel/cat9kvuadp.yml", "intel/cat9kvq200.yml", "intel/asav.yml", "intel/linux.yml"):
+        if rel in ("intel/cat9kv.yml", "intel/cat9kvuadp.yml", "intel/cat9kvq200.yml", "intel/asav.yml", "intel/linux.yml"):
             qo = str(data.get("qemu_options") or "")
             if "-cpu host,+invtsc,migratable=no" not in qo:
                 return False, f"{fp} missing -cpu host,+invtsc,migratable=no: {qo}"
-            if rel in ("intel/cat9kvuadp.yml", "intel/cat9kvq200.yml", "intel/linux.yml") and "virtio-balloon-pci" not in qo:
+            if rel in ("intel/cat9kv.yml", "intel/cat9kvuadp.yml", "intel/cat9kvq200.yml", "intel/linux.yml") and "virtio-balloon-pci" not in qo:
                 return False, f"{fp} missing virtio-balloon-pci: {qo}"
         if rel == "intel/asav.yml":
             qo = str(data.get("qemu_options") or "")
@@ -2097,11 +2047,11 @@ TESTS = [
     ("Optimization 18: Cisco ISE VirtIO Initramfs & Template", test_opt19_ise_virtio_and_template),
     ("Optimization 19: SD-WAN Templates, Wrapper & Config Scripts", test_opt20_sdwan_optimization),
     ("Optimization 20: WLC/AP/WiFi Tuning, Wrapper & Lock Debounce", test_opt21_wlc_and_ap_optimization),
-    ("Optimization 21: FTD7 cpu=4, cVAP cidata & Cluster Placement", test_opt22_ftd7_cidata_and_cluster_placement_fixes),
+    ("Optimization 21: cVAP cidata & Cluster Placement", test_opt22_cidata_and_cluster_placement_fixes),
     ("Optimization 22: Windows KVM Enlightenments & Template Tuning", test_opt23_windows_kvm_hv_optimization),
     ("Optimization 23: pnet0 ebtables Gateway & DHCP Guard (Bug 15)", test_opt24_ebtables_gw_guard),
-    ("Optimization 24: pnet-imgsync 0755 & Telemetry DB Health (Bug 21)", test_opt25_imgsync_perms_and_telemetryd),
-    ("Optimization 25: Docker Watcher Chown & Config Parity (Bug 22)", test_opt26_docker_watcher_and_execd_parity),
+    ("Optimization 24: Telemetry DB Health", test_opt25_telemetryd_health),
+    ("Optimization 25: Config Scripts Overlay Parity", test_opt26_config_scripts_parity),
     ("Optimization 26: Templates, Cat9k XML & 8.4.x IOL NVRAM (Bugs 24-31)", test_opt27_templates_prep_and_iol_nvram),
     ("Optimization 27: Sanitizer v11 VTP/Lock GC & Master IOL Reaper", test_opt28_sanitizer_v11_and_master_orphan_reaper),
     ("Optimization 28: Pending Device Templates & Wrapper Flags", test_opt29_pending_templates_and_wrapper),

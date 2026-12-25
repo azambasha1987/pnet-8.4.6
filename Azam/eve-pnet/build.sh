@@ -40,7 +40,7 @@ for sub in ("bin", "ui", "overlays", "services", "system", "apply-eve-pnet.py", 
                 entries[rel] = hashlib.sha256(open(fp, "rb").read()).hexdigest()
 
 with open(out_path, "w", encoding="utf-8") as f:
-    json.dump({"version": "1.2.8", "sha256": entries}, f, indent=2)
+    json.dump({"version": "1.3.0-8.4.6", "sha256": entries}, f, indent=2)
     f.write("\n")
 print(f"[+] Wrote {len(entries)} SHA-256 entries to {out_path}")
 PYEOF

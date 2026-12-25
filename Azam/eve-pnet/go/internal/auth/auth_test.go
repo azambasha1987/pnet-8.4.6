@@ -61,7 +61,7 @@ func TestAuthenticateTTLAndBoundedCache(t *testing.T) {
 		}
 	}
 	if !IsAdmin(&UserInfo{Username: "admin", Role: "0"}) || !CanEdit(&UserInfo{Username: "admin", Role: "0"}) {
-		t.Fatal("expected PNETLab 8.4.1 role '0' to have admin and edit privileges")
+		t.Fatal("expected PNETLab 8.4.6 role '0' to have admin and edit privileges")
 	}
 	if IsAdmin(&UserInfo{Username: "guest", Role: "readonly"}) || CanEdit(&UserInfo{Username: "guest", Role: "readonly"}) {
 		t.Fatal("readonly user must not have admin/edit privileges")

@@ -338,7 +338,7 @@ def main():
                 print(f"{elapsed}s{'':<5} | {pid:<8} | {cpu:>6.1f}% | {rss:>8.1f} MB | {ksm['pages_sharing']:>12} | {ksm['saved_mb']:>12.2f} MB")
 
         print("\n" + "=" * 75)
-        print(" PHASE 3: 8.4.1 KSM & KVM HYPERVISOR STATUS")
+        print(" PHASE 3: 8.4.6 KSM & KVM HYPERVISOR STATUS")
         print("=" * 75)
         ksm_svc = subprocess.run(["systemctl", "status", "pnetlab-ksm.service", "--no-pager"], capture_output=True, text=True, check=False)
         print((ksm_svc.stdout or ksm_svc.stderr).strip())

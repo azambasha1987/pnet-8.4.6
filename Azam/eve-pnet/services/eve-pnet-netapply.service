@@ -1,5 +1,5 @@
 [Unit]
-Description=EVE-PNET Boot Network Reconciler (nat0, wg0, pnet0 IPv6 after ovfstartup & docker)
+Description=EVE-PNET Boot Network Reconciler (nat0 after ovfstartup & docker)
 After=pnetlab-ovfstartup.service docker.service network-online.target
 Wants=pnetlab-ovfstartup.service
 

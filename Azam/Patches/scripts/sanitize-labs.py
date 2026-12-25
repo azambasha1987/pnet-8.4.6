@@ -50,8 +50,8 @@ UNSET_NIC_TO_VIRTIO_TEMPLATES = {"ise", "catvedge", "vtedge", "128t"}
 # virtio-net-pci is healed back to e1000 unconditionally.
 VIOS_NIC_TEMPLATES = {"vios", "viosl2", "winserver"}
 CAT8K_MIN_RAM_TEMPLATES = {"catc8k", "c8000v", "c8000vcm", "catalyst8000v"}
-UNTHROTTLE_MANAGER_TEMPLATES = {"catmanager", "c9800cl", "cat9kvuadp", "cat9kvq200", "ise"}
-WLC_WIFI_CPU_TEMPLATES = {"c9800cl", "vwlc", "cvap", "cvapvw", "cwificlient", "wificlient", "wifiap", "wifista", "cat9kvuadp", "cat9kvq200"}
+UNTHROTTLE_MANAGER_TEMPLATES = {"catmanager", "c9800cl", "cat9kv", "cat9kvuadp", "cat9kvq200", "ise"}
+WLC_WIFI_CPU_TEMPLATES = {"c9800cl", "vwlc", "cvap", "cvapvw", "cwificlient", "wificlient", "wifiap", "wifista", "cat9kv", "cat9kvuadp", "cat9kvq200"}
 
 # Cache schema version: bump whenever sanitize_unl_file gains new in-place heals
 # (v13: winserver virtio-net-pci -> e1000 reverse-heal).

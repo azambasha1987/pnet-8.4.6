@@ -418,31 +418,6 @@ IOL_PROC_RE = re.compile(r"(?:^|/)(?:iol_wrapper|i86bi_Linux[^/\s]*)$", re.IGNOR
 TMP_NODE_RE = re.compile(r"^/opt/unetlab/tmp/(\d+)/(\d+)(?:/|$)")
 
 
-def _ensure_unetlab_dir_mode(dry_run=False, check_mode=False):
-    """Ensure /opt/unetlab has mode 0755 (Bug 21 pnet-imgsync 0700 regression guard)."""
-    import stat
-    target = "/opt/unetlab"
-    if not os.path.isdir(target):
-        return 0
-    st = os.stat(target)
-    mode = stat.S_IMODE(st.st_mode)
-    if (mode & 0o755) == 0o755 and (mode & 0o022) == 0:
-        return 0
-    if check_mode:
-        print(f"[-] /opt/unetlab mode is {oct(mode)} (expected 0o755) — blocks unl* QEMU and pnq-telemetryd")
-        return 1
-    if dry_run:
-        print(f"[DRY-RUN] [WOULD CHMOD] /opt/unetlab {oct(mode)} -> 0o755")
-        return 0
-    try:
-        os.chmod(target, 0o755)
-        log.warning("Auto-healed /opt/unetlab permissions from %s to 0755", oct(mode))
-    except OSError as e:
-        log.warning("Failed to chmod /opt/unetlab to 0755: %s", e)
-        return 1
-    return 0
-
-
 def _get_master_running_iol_sessions(db_path=PNETLAB_DB):
     """Return set of (lab_session_int, node_session_int) currently active in SQLite DB, or None on error."""
     import sqlite3
@@ -563,7 +538,7 @@ def _kill_pid_gracefully(pid):
 
 
 def run_master_safe_sweep(dry_run=False, check_mode=False, immediate=False, min_age=120, state_file=MASTER_STATE_FILE, db_path=PNETLAB_DB):
-    rc_mode = _ensure_unetlab_dir_mode(dry_run=dry_run, check_mode=check_mode)
+    rc_mode = 0
     found = find_master_iol_orphans(db_path=db_path)
     if not found["db_ok"]:
         if check_mode:
@@ -636,7 +611,7 @@ def main():
     parser.add_argument("--immediate", action="store_true", help="Bypass two-sweep grace window and clean confirmed orphans immediately")
     parser.add_argument("--min-age", type=int, default=120, help="Seconds an orphan must persist before removal (default: 120)")
     parser.add_argument("--allow-master", action="store_true", help="Run full satellite TAP/bridge sweep on Master role")
-    parser.add_argument("--master-safe", action="store_true", help="Enable SQLite-verified Master IOL + /opt/unetlab mode guard when running on Master")
+    parser.add_argument("--master-safe", action="store_true", help="Enable SQLite-verified Master IOL cleanup when running on Master")
     parser.add_argument("--state-file", default=STATE_FILE, help="Path to two-sweep confirmation state JSON")
     args = parser.parse_args()
 
@@ -649,15 +624,13 @@ def main():
                 min_age=max(0, args.min_age),
             )
 
-    rc_mode = _ensure_unetlab_dir_mode(dry_run=args.dry_run, check_mode=args.check)
-    rc_sweep = run_sweep(
+    return run_sweep(
         dry_run=args.dry_run,
         check_mode=args.check,
         immediate=args.immediate,
         min_age=max(0, args.min_age),
         state_file=args.state_file,
     )
-    return rc_sweep or rc_mode
 
 
 if __name__ == "__main__":

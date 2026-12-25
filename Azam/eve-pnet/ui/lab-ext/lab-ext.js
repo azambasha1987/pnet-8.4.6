@@ -21,10 +21,6 @@ export async function initLabExt() {
     ['BPF Filters', () => import('/ext/lab-ext/bpf-builder.js?v=evepnet128').then((m) => m.openBPFFiltersModal())],
     ['Split Console', () => openSelectedNodesSplit()],
   ];
-  // GAP-01 (Config Sets) is native in PNETLab 8.4.6 (/api/labs/session/multi_cfg/*).
-  if (localStorage.getItem('eve_pnet_legacy_configsets') === '1') {
-    actions.unshift(['Config Sets (Legacy)', () => import('/ext/lab-ext/configsets.js?v=evepnet128').then((m) => m.openConfigSetsModal())]);
-  }
 
   for (const [label, handler] of actions) {
     const b = document.createElement('button');

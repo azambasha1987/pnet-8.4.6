@@ -71,6 +71,41 @@ type LabSession struct {
 	Session  int    `json:"session"`
 }
 
+// FlexID unmarshals either JSON number or JSON string node IDs cleanly.
+type FlexID string
+
+func (f *FlexID) UnmarshalJSON(b []byte) error {
+	b = []byte(strings.TrimSpace(string(b)))
+	if len(b) == 0 || string(b) == "null" {
+		*f = ""
+		return nil
+	}
+	if b[0] == '"' {
+		var s string
+		if err := json.Unmarshal(b, &s); err != nil {
+			return err
+		}
+		*f = FlexID(s)
+		return nil
+	}
+	*f = FlexID(string(b))
+	return nil
+}
+
+// NodeSummary holds minimal node metadata fetched from /api/labs/session/nodes.
+type NodeSummary struct {
+	ID       FlexID   `json:"id"`
+	Name     string   `json:"name"`
+	Type     string   `json:"type"`
+	Template string   `json:"template"`
+	Console  string   `json:"console"`
+	URL      string   `json:"url"`
+	Status   int      `json:"status"`
+	Session  int      `json:"session"`
+	UUID     string   `json:"uuid"`
+	Tags     []string `json:"tags"`
+}
+
 type cacheItem struct {
 	user      UserInfo
 	expiresAt time.Time
@@ -331,6 +366,24 @@ func (c *Client) FetchLabSession(r *http.Request) (*LabSession, error) {
 	return FetchUpstreamJSON[LabSession](c, r, "/api/labs/session/info")
 }
 
+// FetchSessionNodes queries upstream /api/labs/session/nodes on behalf of caller r.
+func (c *Client) FetchSessionNodes(r *http.Request) (map[string]NodeSummary, error) {
+	ptr, err := FetchUpstreamJSON[map[string]NodeSummary](c, r, "/api/labs/session/nodes")
+	if err != nil {
+		return nil, err
+	}
+	if ptr == nil {
+		return map[string]NodeSummary{}, nil
+	}
+	for id, n := range *ptr {
+		if n.ID == "" {
+			n.ID = FlexID(id)
+			(*ptr)[id] = n
+		}
+	}
+	return *ptr, nil
+}
+
 // FetchUpstreamJSON performs an authenticated GET to upstream pnetlab-webd and decodes data.
 func FetchUpstreamJSON[T any](c *Client, r *http.Request, path string) (*T, error) {
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, c.upstreamBase+path, nil)
@@ -386,7 +439,7 @@ func (c *Client) PostUpstreamJSON(r *http.Request, path string, payload any) (in
 	return resp.StatusCode, respBytes, err
 }
 
-// IsAdmin checks administrative privilege (in PNETLab 8.4.1 role "0" is Administrator).
+// IsAdmin checks administrative privilege (in PNETLab 8.4.6 role "0" is Administrator).
 func IsAdmin(u *UserInfo) bool {
 	if u == nil {
 		return false

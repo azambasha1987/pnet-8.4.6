@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,7 +54,7 @@ func main() {
 
 func usage() {
 	fmt.Println("Usage:")
-	fmt.Println("  pnet-extctl net subnets-apply|subnets-confirm|ipv6-apply|ipv6-confirm|ipv6-tls-san|reconcile|revert-pending")
+	fmt.Println("  pnet-extctl net subnets-apply|subnets-confirm|reconcile|revert-pending")
 	fmt.Println("  pnet-extctl mac sync <lab-uuid> [sat1,sat2,...] [lab-session]")
 	fmt.Println("  pnet-extctl mac exec <real-qemu> <mac-json> <node-key> <node-uuid> -- [qemu-args...]")
 	fmt.Println("  pnet-extctl docker images|export|import|sync")
@@ -65,9 +64,9 @@ func usage() {
 func handleNet(ctx context.Context, cmd string, args []string) error {
 	switch cmd {
 	case "reconcile":
-		return netadmin.ReconcileNatAndIPv6(ctx, "")
+		return netadmin.ReconcileNat(ctx, "")
 
-	case "subnets-confirm", "ipv6-confirm":
+	case "subnets-confirm":
 		if err := netadmin.CancelDeadManRevert(ctx, deadManUnit); err != nil {
 			return err
 		}
@@ -78,30 +77,13 @@ func handleNet(ctx context.Context, cmd string, args []string) error {
 	case "revert-pending":
 		bakNet := filepath.Join(common.BackupRoot, "network-state.pre-pending.json")
 		bakUdhcp := filepath.Join(common.BackupRoot, "udhcpd-pnet.pre-pending.conf")
-		bakDocker := filepath.Join(common.BackupRoot, "daemon.pre-pending.json")
 		var prev netadmin.NetworkState
 		if err := common.ReadJSONFile(bakNet, &prev); err == nil {
 			_ = netadmin.SaveState("", prev)
 			if rawU, errU := os.ReadFile(bakUdhcp); errU == nil {
 				_ = common.AtomicWriteFile(netadmin.UdhcpdConfPath, rawU, 0o644)
 			}
-			if rawD, errD := os.ReadFile(bakDocker); errD == nil {
-				curD, _ := os.ReadFile(netadmin.DaemonJSONPath)
-				if string(curD) != string(rawD) {
-					_ = common.AtomicWriteFile(netadmin.DaemonJSONPath, rawD, 0o644)
-					_ = exec.CommandContext(ctx, "systemctl", "restart", "docker").Run()
-				}
-			}
-			if prev.IPv6.Mode == "" || prev.IPv6.Mode == "disabled" {
-				_ = exec.CommandContext(ctx, "ip", "-6", "addr", "flush", "dev", "pnet0", "scope", "global").Run()
-			}
-			dropIn, sysctlTxt, derr := netadmin.RenderIPv6DropIn(prev.IPv6)
-			if derr == nil {
-				_ = common.AtomicWriteFile(netadmin.IPv6DropInPath, []byte(dropIn), 0o644)
-				_ = common.AtomicWriteFile(netadmin.IPv6SysctlPath, []byte(sysctlTxt), 0o644)
-				_ = exec.CommandContext(ctx, "sysctl", "-p", netadmin.IPv6SysctlPath).Run()
-			}
-			_ = netadmin.ReconcileNatAndIPv6(ctx, "")
+			_ = netadmin.ReconcileNat(ctx, "")
 		}
 		natPend := filepath.Join(common.BackupRoot, "nat0-pending-cidr.txt")
 		if rawC, errC := os.ReadFile(natPend); errC == nil {
@@ -127,30 +109,15 @@ func handleNet(ctx context.Context, cmd string, args []string) error {
 		if bU, eU := os.ReadFile(netadmin.UdhcpdConfPath); eU == nil {
 			_ = common.AtomicWriteFile(filepath.Join(common.BackupRoot, "udhcpd-pnet.pre-pending.conf"), bU, 0o640)
 		}
-		if bD, eD := os.ReadFile(netadmin.DaemonJSONPath); eD == nil {
-			_ = common.AtomicWriteFile(filepath.Join(common.BackupRoot, "daemon.pre-pending.json"), bD, 0o640)
-		}
 
 		routes := netadmin.DiscoverHostRoutes(ctx, "", sub.SatelliteIPs)
-		checks := []struct {
-			cidr   string
-			ignore string
-		}{
-			{sub.Nat0CIDR, "nat0"},
-			{sub.Docker0BIP, "docker0"},
-			{sub.DockerPool, "docker-pool"},
-			{sub.Wg0CIDR, "pnwg0"},
-		}
-		for _, chk := range checks {
-			if strings.TrimSpace(chk.cidr) == "" {
-				continue
-			}
-			res, err := netadmin.CheckCollisions(chk.cidr, routes, chk.ignore)
+		if strings.TrimSpace(sub.Nat0CIDR) != "" {
+			res, err := netadmin.CheckCollisions(sub.Nat0CIDR, routes, "nat0")
 			if err != nil {
 				return err
 			}
 			if res.Collides {
-				return fmt.Errorf("subnet %s overlaps existing route %+v", chk.cidr, res.Conflicts)
+				return fmt.Errorf("subnet %s overlaps existing route %+v", sub.Nat0CIDR, res.Conflicts)
 			}
 		}
 
@@ -159,20 +126,12 @@ func handleNet(ctx context.Context, cmd string, args []string) error {
 				_ = common.AtomicWriteFile(filepath.Join(common.BackupRoot, "nat0-pending-cidr.txt"), []byte(maskedNet+"\n"), 0o640)
 			}
 		}
-		if sub.Docker0BIP != "" || sub.DockerPool != "" {
-			if err := netadmin.MergeDockerDaemonJSON("", sub.Docker0BIP, sub.DockerPool); err != nil {
-				return err
-			}
-		}
 		st.Subnets = sub
 		if err := netadmin.SaveState("", st); err != nil {
 			return err
 		}
-		if err := netadmin.ReconcileNatAndIPv6(ctx, ""); err != nil {
+		if err := netadmin.ReconcileNat(ctx, ""); err != nil {
 			return err
-		}
-		if sub.Docker0BIP != "" || sub.DockerPool != "" {
-			_ = exec.CommandContext(ctx, "systemctl", "restart", "docker").Run()
 		}
 		if err := netadmin.ArmDeadManRevert(ctx, deadManUnit); err != nil {
 			return fmt.Errorf("arm dead-man revert timer failed: %w", err)
@@ -180,124 +139,8 @@ func handleNet(ctx context.Context, cmd string, args []string) error {
 		b, _ := json.Marshal(st.Subnets)
 		fmt.Println(string(b))
 		return nil
-
-	case "ipv6-apply":
-		raw, err := io.ReadAll(io.LimitReader(os.Stdin, 64<<10))
-		if err != nil {
-			return err
-		}
-		var cfg netadmin.IPv6Config
-		if err := json.Unmarshal(raw, &cfg); err != nil {
-			return err
-		}
-		cfg.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-
-		st := netadmin.LoadState("")
-		_ = common.AtomicWriteJSON(filepath.Join(common.BackupRoot, "network-state.pre-pending.json"), st, 0o640)
-
-		dropIn, sysctlTxt, err := netadmin.RenderIPv6DropIn(cfg)
-		if err != nil {
-			return err
-		}
-		if err := netadmin.EnsureInterfacesIncludesD(""); err != nil {
-			return err
-		}
-		if err := common.AtomicWriteFile(netadmin.IPv6DropInPath, []byte(dropIn), 0o644); err != nil {
-			return err
-		}
-		if err := common.AtomicWriteFile(netadmin.IPv6SysctlPath, []byte(sysctlTxt), 0o644); err != nil {
-			return err
-		}
-		st.IPv6 = cfg
-		if err := netadmin.SaveState("", st); err != nil {
-			return err
-		}
-		_ = exec.CommandContext(ctx, "sysctl", "-p", netadmin.IPv6SysctlPath).Run()
-		if err := netadmin.ReconcileNatAndIPv6(ctx, ""); err != nil {
-			return err
-		}
-		if err := netadmin.ArmDeadManRevert(ctx, deadManUnit); err != nil {
-			return fmt.Errorf("arm dead-man revert timer failed: %w", err)
-		}
-		b, _ := json.Marshal(netadmin.LiveIPv6Status(ctx))
-		fmt.Println(string(b))
-		return nil
-
-	case "ipv6-tls-san":
-		var sanList []string
-		if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
-			for _, part := range strings.Split(args[0], ",") {
-				clean := strings.SplitN(strings.TrimSpace(part), "/", 2)[0]
-				if addr, err := netip.ParseAddr(clean); err == nil {
-					sanList = append(sanList, "IP:"+addr.String())
-				}
-			}
-		}
-		if len(sanList) == 0 {
-			st := netadmin.LoadState("")
-			if st.IPv6.Address != "" {
-				if pfx, err := netip.ParsePrefix(st.IPv6.Address); err == nil {
-					sanList = append(sanList, "IP:"+pfx.Addr().String())
-				}
-			}
-		}
-		if len(sanList) == 0 {
-			return fmt.Errorf("no valid IPv6 addresses supplied for SAN update")
-		}
-		if err := updatePnetTLSSAN(ctx, sanList); err != nil {
-			return err
-		}
-		fmt.Printf("updated SANs: %s\n", strings.Join(sanList, ", "))
-		return nil
 	}
 	return fmt.Errorf("unknown net subcommand '%s'", cmd)
-}
-
-func updatePnetTLSSAN(ctx context.Context, extraSANs []string) error {
-	certPath := "/etc/pnetlab/tls/pnetlab.crt"
-	keyPath := "/etc/pnetlab/tls/pnetlab.key"
-	bakCrt := filepath.Join(common.BackupRoot, "pnetlab.crt.pre-san")
-	bakKey := filepath.Join(common.BackupRoot, "pnetlab.key.pre-san")
-	if _, err := os.Stat(bakCrt); os.IsNotExist(err) {
-		if b, rerr := os.ReadFile(certPath); rerr == nil {
-			_ = common.AtomicWriteFile(bakCrt, b, 0o644)
-		}
-		if b, rerr := os.ReadFile(keyPath); rerr == nil {
-			_ = common.AtomicWriteFile(bakKey, b, 0o640)
-			_ = exec.CommandContext(ctx, "chgrp", "ssl-cert", bakKey).Run()
-		}
-	}
-	sanCSV := "DNS:localhost,IP:127.0.0.1," + strings.Join(extraSANs, ",")
-	if out, err := exec.CommandContext(ctx, "ip", "-4", "-o", "addr", "show", "dev", "pnet0").Output(); err == nil {
-		for _, f := range strings.Fields(string(out)) {
-			if strings.Contains(f, ".") && strings.Contains(f, "/") {
-				ip4 := strings.SplitN(f, "/", 2)[0]
-				sanCSV += ",IP:" + ip4
-			}
-		}
-	}
-	tmpKey := keyPath + ".eve.new"
-	tmpCrt := certPath + ".eve.new"
-	gen := exec.CommandContext(ctx, "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-		"-keyout", tmpKey, "-out", tmpCrt, "-days", "3650",
-		"-subj", "/CN=pnetlab", "-addext", "subjectAltName="+sanCSV)
-	if out, err := gen.CombinedOutput(); err != nil {
-		_ = os.Remove(tmpKey)
-		_ = os.Remove(tmpCrt)
-		return fmt.Errorf("openssl SAN cert failed: %w (%s)", err, string(out))
-	}
-	_ = os.Chmod(tmpCrt, 0o644)
-	_ = os.Chmod(tmpKey, 0o640)
-	if err := os.Rename(tmpCrt, certPath); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpKey, keyPath); err != nil {
-		return err
-	}
-	_ = exec.CommandContext(ctx, "chgrp", "ssl-cert", keyPath).Run()
-	// pnet-extd reloads cert/key on the next TLS handshake via mtime check; SIGHUP (--kill-whom=main) logs without killing child pnet-extctl or active sessions.
-	_ = exec.CommandContext(ctx, "systemctl", "kill", "--kill-whom=main", "-s", "HUP", "pnet-extd").Run()
-	return nil
 }
 
 func handleMAC(ctx context.Context, cmd string, args []string) error {
@@ -397,14 +240,6 @@ func handleDocker(ctx context.Context, cmd string, args []string) error {
 		}
 		b, _ := json.MarshalIndent(imgs, "", "  ")
 		fmt.Println(string(b))
-		natPend := filepath.Join(common.BackupRoot, "nat0-pending-cidr.txt")
-		if rawC, errC := os.ReadFile(natPend); errC == nil {
-			cidr := strings.TrimSpace(string(rawC))
-			if cidr != "" && cidr != "10.0.137.0/24" {
-				netadmin.RemoveNatRulesForCIDR(ctx, cidr)
-			}
-			_ = os.Remove(natPend)
-		}
 		return nil
 	case "export":
 		if len(args) < 2 {

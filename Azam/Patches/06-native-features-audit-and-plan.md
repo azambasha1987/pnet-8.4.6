@@ -30,7 +30,7 @@
 - **Web Captures (`captures.html` / `captures-init.js`):** Lacks a **1-Click `Download PCAP`** button in the capture tab strip (resolved safely via the same-origin proxy iframe's `download.pcap`), **`Active` count pill**, and **`Stop All`** button.
 
 ### 1.5 Core `Azam/Patches/scripts/` Audit (Already Deployed & Verified)
-- Verified on `8.4.6resolute1` (extending live `R9-Master` `8.4.1` baseline): `patch-path-validator.py` (5/5 Go regexes), `patch-export-limits.py` (13 ELF `.gopclntab` limits expanded), `patch-canvas-fitview.py` (symmetric `bk()` + `.measured` `j_()`), `patch-deco-styles.py` (`border`, `box-shadow`, `box-sizing`), `patch-console-names.py` (`telnet://#<name>`), and `patch-netdevops-proxy.py` (`/console/http/` cookie + WS origin + `$http_host`). *(Note: `patch-lab-layout.py` was removed in `8.4.6` because upstream natively rewrote `pnq-layout-prefs.js` with `/api/user/layout-prefs` server sync.)*
+- Verified on `8.4.6resolute1` (extending live `R9-Master` `8.4.1` baseline): `patch-path-validator.py` (5/5 Go regexes), `patch-export-limits.py` (13 ELF `.gopclntab` limits expanded), `patch-canvas-fitview.py` (symmetric `bk()` + `.measured` `j_()`), `patch-deco-styles.py` (`border`, `box-shadow`, `box-sizing`), `patch-console-names.py` (`telnet://#<name>`), and `patch-netdevops-proxy.py` (`/console/http/` cookie + WS origin + `$http_host`).
 
 ---
 

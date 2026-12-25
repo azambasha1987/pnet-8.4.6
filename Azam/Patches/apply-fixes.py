@@ -784,40 +784,59 @@ def _reconcile_web_ingress(dry_run=False, check_mode=False):
                     need_webd_restart = False
         else:
             stale_override = is_masked
-            if os.path.isfile(socket_unit) and not is_masked:
-                with open(socket_unit, "r", encoding="utf-8", errors="replace") as fp:
-                    if "127.0.0.1:8029" in fp.read():
-                        stale_override = True
-            if stale_override or not r_sock_act or not r_sock_ena:
-                drifted = True
-                if check_mode:
-                    log("Pure Go pnetlab-webd.socket is stale/masked or inactive (--check failed).", "WARN")
-                    ok = False
-                elif dry_run:
-                    log("Would restore/enable Pure Go :443/:80 pnetlab-webd.socket (Dry Run).", "APPLIED")
-                else:
-                    subprocess.run(["systemctl", "stop", "pnetlab-webd.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    if os.path.lexists(socket_unit):
-                        if is_masked:
-                            subprocess.run(["systemctl", "unmask", "pnetlab-webd.socket"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                        if os.path.lexists(socket_unit):
-                            os.remove(socket_unit)
-                    subprocess.run(["systemctl", "daemon-reload"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    subprocess.run(["systemctl", "reset-failed", "pnetlab-webd.socket"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    r1 = subprocess.run(["systemctl", "enable", "pnetlab-webd.socket"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    r2 = subprocess.run(["systemctl", "restart", "pnetlab-webd.socket"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    r3 = subprocess.run(["systemctl", "start", "pnetlab-webd.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    if r1.returncode != 0 or r2.returncode != 0 or r3.returncode != 0:
-                        log("Failed to restore/start Pure Go pnetlab-webd.socket.", "WARN")
+            extd_active = _is_pnet_extd_reverse_proxy()
+            extd_override = os.path.isfile("/etc/systemd/system/pnetlab-webd.socket.d/override.conf")
+            if extd_active or extd_override:
+                # eve-pnet's pnet-extd owns :443/:80 and forwards to 127.0.0.1:8024 while
+                # pnetlab-webd.socket uses drop-in override.conf (127.0.0.1:8443/8080); do not reclaim :443/:80.
+                pass
+            else:
+                if os.path.isfile(socket_unit) and not is_masked:
+                    with open(socket_unit, "r", encoding="utf-8", errors="replace") as fp:
+                        if "127.0.0.1:8029" in fp.read():
+                            stale_override = True
+                if stale_override or not r_sock_act or not r_sock_ena:
+                    drifted = True
+                    if check_mode:
+                        log("Pure Go pnetlab-webd.socket is stale/masked or inactive (--check failed).", "WARN")
                         ok = False
+                    elif dry_run:
+                        log("Would restore/enable Pure Go :443/:80 pnetlab-webd.socket (Dry Run).", "APPLIED")
                     else:
-                        log("Activated native Pure Go :443/:80 pnetlab-webd.socket cleanly.", "APPLIED")
-                    need_webd_restart = False
+                        subprocess.run(["systemctl", "stop", "pnetlab-webd.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        if os.path.lexists(socket_unit):
+                            if is_masked:
+                                subprocess.run(["systemctl", "unmask", "pnetlab-webd.socket"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            if os.path.lexists(socket_unit):
+                                os.remove(socket_unit)
+                        subprocess.run(["systemctl", "daemon-reload"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        subprocess.run(["systemctl", "reset-failed", "pnetlab-webd.socket"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        r1 = subprocess.run(["systemctl", "enable", "pnetlab-webd.socket"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        r2 = subprocess.run(["systemctl", "restart", "pnetlab-webd.socket"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        r3 = subprocess.run(["systemctl", "start", "pnetlab-webd.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        if r1.returncode != 0 or r2.returncode != 0 or r3.returncode != 0:
+                            log("Failed to restore/start Pure Go pnetlab-webd.socket.", "WARN")
+                            ok = False
+                        else:
+                            log("Activated native Pure Go :443/:80 pnetlab-webd.socket cleanly.", "APPLIED")
+                        need_webd_restart = False
 
     if need_webd_restart and not dry_run and not check_mode:
         subprocess.run(["systemctl", "restart", "pnetlab-webd.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     return ok, drifted
+
+
+def _normalize_config_script_escapes(script_name, src):
+    """Escape Python 3.12+ invalid regex escapes in stock upstream config_* scripts."""
+    rules = {
+        "config_ceos.py": ((r"\$", r"\\$"), (r"\(", r"\\(")),
+        "config_junosvex.py": ((r"\w", r"\\w"),),
+    }.get(script_name, ())
+    out = src
+    for bad_esc, raw_esc in rules:
+        out = re.sub(r"(?<!\\)" + re.escape(bad_esc), lambda _m, rep=raw_esc: rep, out)
+    return out
 
 
 def _apply_host_app_hardening(dry_run=False, check_mode=False):
@@ -827,22 +846,7 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
     ok_count = 0
     fail_count = 0
 
-    # 1. Clean stale unsafe overlay copy in /opt/unetlab/scripts/config_docker.py if not dpkg-owned
-    dead_docker_script = "/opt/unetlab/scripts/config_docker.py"
-    if os.path.isfile(dead_docker_script):
-        own = subprocess.run(["dpkg-query", "-S", dead_docker_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if own.returncode != 0:
-            if check_mode or dry_run:
-                log(f"Obsolete unowned overlay exists at {dead_docker_script}.", "WARN" if check_mode else "INFO")
-                if check_mode:
-                    fail_count += 1
-            else:
-                os.remove(dead_docker_script)
-                if os.path.isfile(dead_docker_script + ".orig"):
-                    os.remove(dead_docker_script + ".orig")
-                log(f"Removed obsolete unused overlay {dead_docker_script} (upstream uses /opt/unetlab/config_scripts/config_docker.py).", "APPLIED")
-
-    # 2. Auxiliary scripts shebangs (pnet_bgpparse.py etc.)
+    # 1. Auxiliary scripts shebangs (pnet_bgpparse.py etc.)
     scripts_dir = "/opt/unetlab/scripts"
     if os.path.isdir(scripts_dir):
         for script_name in ("pnet_bgpparse.py", "pnet_enginedb.py", "pnet_protodecode.py", "pnet_validation_transport.py"):
@@ -1071,7 +1075,42 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
         else:
             ok_count += 1
 
-        # 11. Enforce overlay parity for hardened config_* scripts (Bug 17: config_cat9kv.py, config_asav.py, etc.)
+        # Fix Python 3.12+ SyntaxWarning invalid escape sequences in config_ceos.py & config_junosvex.py
+        sw_fixed = []
+        sw_dirty = []
+        for sw_name in ("config_ceos.py", "config_junosvex.py"):
+            sw_p = os.path.join(cfg_dir, sw_name)
+            if not os.path.isfile(sw_p):
+                continue
+            try:
+                sw_src = open(sw_p, "r", encoding="utf-8", errors="ignore").read()
+            except OSError:
+                continue
+            sw_new = _normalize_config_script_escapes(sw_name, sw_src)
+            if sw_new != sw_src:
+                try:
+                    compile(sw_new, sw_p, "exec")
+                except SyntaxError:
+                    continue
+                if check_mode or dry_run:
+                    sw_dirty.append(sw_name)
+                else:
+                    mode = os.stat(sw_p).st_mode & 0o777
+                    _atomic_write_text(sw_p, sw_new, mode or 0o755)
+                    sw_fixed.append(sw_name)
+        if sw_dirty:
+            msg = f"Invalid regex escape SyntaxWarning in {', '.join(sw_dirty)}"
+            if check_mode:
+                log(f"{msg} (--check failed).", "WARN")
+                fail_count += 1
+            else:
+                log(f"Would fix {msg} (Dry Run).", "APPLIED")
+                ok_count += 1
+        elif sw_fixed:
+            log(f"Normalized regex escape sequences in {', '.join(sw_fixed)} (zero Python 3.12+ SyntaxWarnings).", "APPLIED")
+            ok_count += 1
+
+        # 11. Enforce overlay parity for hardened config_* scripts (Bug 18: config_cat9kv.py, config_asav.py, etc.)
         overlay_dir = os.path.join(SCRIPT_DIR, "overlays")
         managed_cfg_overlays = (
             "config_vios.py", "config_viosl2.py", "config_asav.py",
@@ -1108,10 +1147,10 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
         else:
             ok_count += 1
 
-    # 12. Fix Cat9Kv Doppler XML <port_count> mismatch with `seq 1 25` (Bug 28)
+    # 12. Fix ALL 6 Cat9Kv Doppler XML <port_count> mismatches with `seq 1 25` (Bug 25)
     cat9k_prep_fixed = 0
     cat9k_prep_dirty = []
-    for c9_name in ("prep_cat9kvuadp.sh", "init_cat9kvuadp.sh", "prep_cat9kvq200.sh", "init_cat9kv.sh"):
+    for c9_name in ("prep_cat9kv.sh", "init_cat9kv.sh", "prep_cat9kvuadp.sh", "init_cat9kvuadp.sh", "prep_cat9kvq200.sh", "init_cat9kvq200.sh"):
         c9_p = os.path.join("/opt/unetlab/config_scripts", c9_name)
         if not os.path.isfile(c9_p):
             continue
@@ -1128,7 +1167,7 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
     if cat9k_prep_dirty:
         msg = f"Cat9Kv Doppler XML <port_count> mismatch in {', '.join(cat9k_prep_dirty)}"
         if check_mode:
-            log(f"{msg} (Bug 28 --check failed).", "WARN")
+            log(f"{msg} (Bug 25 --check failed).", "WARN")
             fail_count += 1
         else:
             log(f"Would fix {msg} (Dry Run).", "APPLIED")
@@ -1139,10 +1178,10 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
     else:
         ok_count += 1
 
-    # 13. Fix fix_iol_nvram.sh & recover_iol_nvram.sh 8.4.x path handling (Bug 31)
+    # 13. Fix fix_iol_nvram.sh & recover_iol_nvram.sh 8.4.x path handling (Bug 28)
     fix_iol_script = (
         "#!/bin/bash\n"
-        "# Hardened by Azam/Patches (Bug 31): supports 8.4.x /opt/unetlab/tmp/<session>/<node_session>/nvram_%05d\n"
+        "# Hardened by Azam/Patches (Bug 28): supports 8.4.x /opt/unetlab/tmp/<session>/<node_session>/nvram_%05d\n"
         "# as well as legacy /opt/unetlab/tmp/<pod>/<uuid>/<node_id>/nvram_%05d.\n"
         "if [ ${#} -ne 1 ]; then\n"
         "    echo 'ERROR: Must need a NVRAM file as argument.'\n"
@@ -1167,7 +1206,7 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
     )
     rec_iol_script = (
         "#!/bin/bash\n"
-        "# Hardened by Azam/Patches (Bug 31): supports 8.4.x numeric session paths and legacy UUID paths.\n"
+        "# Hardened by Azam/Patches (Bug 28): supports 8.4.x numeric session paths and legacy UUID paths.\n"
         "LIST=$(find /opt/unetlab/tmp -name 'nvram_[0-9]*' 2>/dev/null)\n"
         "for NVRAM in $LIST; do\n"
         "    [ -f \"$NVRAM\" ] || continue\n"
@@ -1201,7 +1240,7 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
             cur_iol = open(iol_sp, "r", encoding="utf-8", errors="replace").read()
             if cur_iol != iol_desired:
                 if check_mode:
-                    log(f"{iol_sp} uses legacy UUID-only tmp regex (Bug 31 --check failed).", "WARN")
+                    log(f"{iol_sp} uses legacy UUID-only tmp regex (Bug 28 --check failed).", "WARN")
                     fail_count += 1
                 elif dry_run:
                     log(f"Would update {iol_sp} for 8.4.x numeric session paths (Dry Run).", "APPLIED")

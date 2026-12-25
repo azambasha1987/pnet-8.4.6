@@ -18,7 +18,7 @@ fi
 export _EVE_PNET_MAC_DONE=1
 
 # Resolve run directory:
-#  - PNETLab 8.4.1: /opt/unetlab/tmp/<lab_session>/<node_session>
+#  - PNETLab 8.4.6: /opt/unetlab/tmp/<lab_session>/<node_session>
 #  - Legacy layout: /opt/unetlab/tmp/<pod>/<lab-uuid>/<node-id>
 CUR_DIR="$PWD"
 NODE_KEY="${CUR_DIR##*/}"

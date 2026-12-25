@@ -349,7 +349,7 @@ def apply_all(args):
             run_cmd(["systemctl", "enable", "pnetlab-webd.socket"], root=root)
             run_cmd(["systemctl", "start", "pnetlab-webd.socket"], root=root)
             run_cmd(["systemctl", "start", "pnetlab-webd.service"], root=root)
-        print("[OK] Configured Pure-Go ingress: pnet-extd (:443/:80) -> pnetlab-webd (127.0.0.1:8024).")
+        print("[OK] Configured Pure-Go ingress: pnet-extd (:443/:80) -> pnetlab-webd (loopback 127.0.0.1:8024; socket override 127.0.0.1:8443/8080).")
 
     if root == "/" and not dry:
         run_cmd(["systemctl", "daemon-reload"], root=root)

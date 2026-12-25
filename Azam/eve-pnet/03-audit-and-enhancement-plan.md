@@ -9,15 +9,14 @@
 
 | ID | Severity | Feature / File | Exact Root Cause & Observed Impact |
 | :--- | :--- | :--- | :--- |
-| **AUD-01** | **High** | `GAP-08` / `GAP-09` `go/internal/dockerext/dockerext.go` (`EnsureTemplateForImage`) | `"dind"` tier writes `--security-opt seccomp=unconfined --memory=2048m --pids-limit=256` into `dock_args`. PNETLab `pnetlab-execd` rejects `--security-opt` (`unsupported docker flag '--security-opt'`), so templates created via `dc commit ... dind` or UI Commit fail to boot (we fixed `overlays/docker_dind.yml`, not `dockerext.go`). |
-| **AUD-02** | **High** | `GAP-04` `go/cmd/pnet-extd/main.go` (`refreshFirstMACSession`) + `overlays/eve-pnet-qemu-mac-hook` | (a) `by-session/<lab_session>.json` is written only on `firstmac/set` and `firstmac/sync`. Closing and reopening a lab assigns a new `<lab_session>`, causing `eve-pnet-qemu-mac-hook` to fall back to random stock MACs on Master & Satellites until the user re-opens Custom MAC and re-saves/syncs.<br>(b) Clearing all pinned MACs on a lab (`len(doc.Nodes) == 0`) hits early `return` in `refreshFirstMACSession`, leaving stale overrides active in `by-session/<lab_session>.json`.<br>(c) When MACs are pinned, the bash hook spawns `python3` plus a per-NIC `sed` subprocess inside a loop instead of fast Go rewriting. |
-| **AUD-03** | **Medium-High** | `GAP-09` `go/cmd/pnet-extd/main.go` (`handleDockerAction`) + `ui/main-ext/devices-docker-ext.js` | (a) `/api/ext/docker/export` writes HTTP `200` + `Content-Disposition` headers before checking if Docker holds the image, causing invalid/missing refs to download corrupt 0-byte `.tar.zst` files instead of JSON `400/404`.<br>(b) `devices-docker-ext.js` uses `ref.split(':')`, breaking private registry references with a port (e.g., `registry.local:5000/img:v1`).<br>(c) `SyncToSatellite` transfers the Docker image tarball without copying/signing generated `templates/{intel,amd}/<stem>.yml` on Satellite hosts. |
-| **AUD-04** | **Medium-High** | `GAP-01` `go/internal/configsets/configsets.go` + `ui/lab-ext/configsets.js` | (a) `SetScriptTimeout` persists `config_script_timeout` only inside `eve-pnet` `manifest.json`; it is never propagated to PNETLab's per-node `script_timeout` (`/api/labs/session/nodes/edit`).<br>(b) Button click handlers in `configsets.js` omit `try/catch`, failing silently in UI on server validation errors. |
-| **AUD-05** | **Medium** | `GAP-10` / `GAP-11` `ui/console-ext/split-workspace.js` + `smart-console.js` | (a) `split-workspace.js` listens for `drop` on split cells reading `tabid`, but never sets `draggable="true"` or `dragstart` listeners on `.ctab` buttons.<br>(b) `dockCaptureFrame` clears `target.innerHTML = ''` on the final pane even when a live console occupies that cell.<br>(c) `smart-console.js` persists Custom Syntax Triggers via `/api/ext/syntax-profiles` (`pod_<pod>.json`), but never applies color highlights to `.xterm-rows`.<br>(d) `Broadcast Input` dispatches character `InputEvent` to `.xterm-helper-textarea`, which does not consistently drive xterm.js WebSocket `onData` across all terminal states; similarly VNC synthetic `KeyboardEvent` needs verification/fallback against noVNC/Guacamole VNC canvas. |
-| **AUD-06** | **Medium** | `GAP-02` `go/internal/proxy/proxy.go` + `go/internal/auth/auth.go` + `ui/lab-ext/lab-ext.js` | (a) `enforceConsolePolicyRequest` inspects `?type=`, which is absent on `/console/console.html?nodes=...` or bare `/console/console.html`, so protocol-specific overrides (`vnc: native`, `telnet: html5`) only gate `/console/token_mint.php?type=...`.<br>(b) `CanEdit` checks `role == "editor"`, whereas PNETLab DB `users.role` stores numeric role IDs (`"0"` = admin).<br>(c) `applyConsolePolicyLock` uses a single `setTimeout(apply, 1200)` race instead of observing `#pnq-html5-toggle` mount. |
-| **AUD-07** | **Medium** | `GAP-05` `ui/lab-ext/bpf-builder.js` + `go/internal/bpfwatch/bpf_linux.go` | (a) Modal expects raw `vunl<node_session>_<if>` typing (e.g., `vunl4022_0`), even though users only see node names & interface labels (`eth0`, `e0`).<br>(b) No live canvas badge overlays show active packet counts, no per-filter stop button exists, and Satellite-hosted TAP interfaces are not queried/started remotely. |
-| **AUD-08** | **Medium** | `GAP-06` / `GAP-07` `go/cmd/pnet-extctl/main.go` + `go/internal/netadmin/netadmin.go` | (a) `subnets-apply` persists `wg0_cidr` without updating WireGuard configs when WireGuard is present.<br>(b) `revert-pending` restores `nat0` IP and `/etc/udhcpd-pnet.conf` without deleting temporary custom `MASQUERADE` / `PNETLAB-FWD` rules.<br>(c) `updatePnetTLSSAN` schedules `systemctl restart pnet-extd`, dropping active WebSocket consoles even though `pnet-extd`'s `tlsReloader` already reloads changed certs on disk automatically without restarting. |
-| **AUD-09** | **Low** | `GAP-03` `ui/lab-ext/logicalmap.js` | Hotspot placement relies on blocking browser `prompt()` dialogs, lacks drag/delete hotspot controls, and the 5s LED poll replaces `<img src="...?t=...">`, refetching the diagram unnecessarily on every refresh tick. |
+| **AUD-01** | **High** | `GAP-08` / `GAP-09` `go/internal/dockerext/dockerext.go` (`EnsureTemplateForImage`) | `"dind"` tier writes `--security-opt seccomp=unconfined --memory=2048m --pids-limit=256` into `dock_args`. PNETLab `pnetlab-execd` rejects `--security-opt` (`unsupported docker flag '--security-opt'`), so templates created via `dc commit ... dind` or UI Commit fail to boot (fixed across `overlays/docker_dind.yml` and `dockerext.go`). |
+| **AUD-02** | **High** | `GAP-04` `go/cmd/pnet-extd/main.go` (`refreshFirstMACSession`) + `overlays/eve-pnet-qemu-mac-hook` | (a) `by-session/<lab_session>.json` written only on `firstmac/set` and `firstmac/sync`, fixed via passive session refresh.<br>(b) Clearing all pinned MACs cleanly updates `by-session/<lab_session>.json`.<br>(c) Replaced per-NIC subprocess overhead with `pnet-extctl mac exec`. |
+| **AUD-03** | **Medium-High** | `GAP-09` `go/cmd/pnet-extd/main.go` (`handleDockerAction`) + `ui/main-ext/devices-docker-ext.js` | (a) Pre-flight `/images/<ref>/json` check avoids corrupt 0-byte `.tar.zst` downloads.<br>(b) `devices-docker-ext.js` uses `lastIndexOf(':')` for registry ports.<br>(c) `SyncToSatellite` syncs and signs matching custom `.yml` templates on Satellite hosts. |
+| **AUD-05** | **Medium** | `GAP-10` / `GAP-11` `ui/console-ext/split-workspace.js` + `smart-console.js` | Added true `.ctab` `draggable="true"` tab drag-and-drop, non-destructive capture docking, live Custom Syntax Trigger highlights, and hardened terminal/VNC input dispatch. |
+| **AUD-06** | **Medium** | `GAP-02` `go/internal/proxy/proxy.go` + `go/internal/auth/auth.go` + `ui/lab-ext/lab-ext.js` | Protocol policy inspection, `users.role` ID `"0"` support in `CanEdit`, and bounded `MutationObserver` on `#pnq-html5-toggle`. |
+| **AUD-07** | **Medium** | `GAP-05` `ui/lab-ext/bpf-builder.js` + `go/internal/bpfwatch/bpf_linux.go` | Auto-populated node/interface TAP pickers, canvas packet badges, and per-filter stop controls. |
+| **AUD-08** | **Medium** | `GAP-06` `go/cmd/pnet-extctl/main.go` + `go/internal/netadmin/netadmin.go` | Scoped strictly to `nat0` customization + cross-interface route collision scanner (`docker_net`/`wg_net`/`pnet0` IPv6 handled natively in `8.4.6`), clean custom NAT rule cleanup in `revert-pending`, and fixed `case "images":` so `docker images` never deletes `nat0-pending-cidr.txt`. |
+| **AUD-09** | **Low** | `GAP-03` `ui/lab-ext/logicalmap.js` | Replaced `prompt()` dialogs with inline hotspot controls and decoupled LED status polling from `<img>` reloads. |
 
 ---
 
@@ -26,20 +25,18 @@
 All enhancements run client-side on demand or event-driven inside existing `pnet-extd` / `pnet-extctl` hooks—adding **`0` background polling loops**, **`0` extra daemons**, and **sub-millisecond hot paths**:
 
 1. **Zero-Drop Hot Reload & Seamless Session MAC Sync (Backend Core):**
-   - Remove unnecessary `systemctl restart pnet-extd` from `ipv6-tls-san` (rely on `tlsReloader` mtime check; send `SIGHUP` log notice only -> zero dropped consoles).
    - Intercept `GET /api/labs/session/nodes` responses passively in `proxy.go` (`ModifyResponse` only if `first-mac/<lab-uuid>.json` exists -> ~`0` cost for labs without pinned MACs) or sync on node-start to refresh `by-session/<lab_session>.json` automatically on Master + configured Satellites.
-   - Add a `pnet-extctl mac hook` Go fast-path (no `python3` or `sed` subshell spawns per QEMU interface).
-2. **UX Polish Without Extra Memory (`GAP-01`, `GAP-03`, `GAP-04`, `GAP-05`, `GAP-09`, `GAP-10`, `GAP-11`):**
+   - Use `pnet-extctl mac exec` Go fast-path (no `python3` or `sed` subshell spawns per QEMU interface).
+2. **UX Polish Without Extra Memory (`GAP-03`, `GAP-04`, `GAP-05`, `GAP-09`, `GAP-10`, `GAP-11`):**
    - Auto-populate Node / Interface / Satellite pickers in `Custom MAC`, `BPF Filters`, `Logical Map`, and `Internal Subnets` directly from existing PNETLab endpoints (`/api/labs/session/nodes`, `/status/api.php?action=getClusterInfo`) — zero new server caches.
    - Separate `Logical Map` LED polling (update `.ep-led` class DOM attributes in-place) from image loading (`0` image re-fetch flicker), plus inline hotspot editor & drag repositioning.
-   - Propagate `ConfigScriptTimeout` into PNETLab's per-node `script_timeout` field during `apply` / `tag_apply` / `timeout` save.
    - Add true `.ctab` `draggable="true"` tab drag-and-drop in `split-workspace.js` + non-destructive capture cell expansion (`1x2 -> 2x2`) + `MutationObserver`-backed live highlight rendering in `smart-console.js` + verified `ClipboardEvent('paste')` / WebSocket input broadcast.
 
 ---
 
 ## 3. Phased Implementation Plan
 
-### Phase 1 — Correctness, Security & Zero-Regression Fixes (`AUD-01`–`AUD-04`, `AUD-08`)
+### Phase 1 — Correctness, Security & Zero-Regression Fixes (`AUD-01`–`AUD-03`, `AUD-08`)
 1. **`dockerext.go` & `pnet-extd` (`AUD-01`, `AUD-03`):**
    - Update `EnsureTemplateForImage(..., "dind")` to match `overlays/docker_dind.yml` (`dock_args: --privileged --cap-add=SYS_ADMIN --net=none` + `ram: 2048`).
    - Add pre-flight image check (`/images/<ref>/json`) in `StreamExport` / `handleDockerAction` before streaming headers so missing images return clean HTTP `404` JSON.
@@ -47,12 +44,9 @@ All enhancements run client-side on demand or event-driven inside existing `pnet
 2. **`firstmac` Session Auto-Refresh & Go MAC Hook (`AUD-02`):**
    - Update `refreshFirstMACSession` so clearing all MACs writes an empty/clean `nodes: {}` session map (or removes the stale session file) instead of returning early.
    - Auto-refresh `by-session/<lab_session>.json` whenever `POST /api/labs/session/factory/create` or `POST /api/labs/session/nodes/start` completes for a lab that has pinned MACs in `first-mac/<lab-uuid>.json` (using an in-memory map of dirty UUIDs/no-op when untouched).
-   - Add `pnet-extctl mac hook` Go subcommand and replace the `python3` + `sed` block inside `overlays/eve-pnet-qemu-mac-hook`.
-3. **`netadmin` / `pnet-extctl` Cleanup & Zero-Drop TLS Reload (`AUD-08`):**
-   - Remove `systemctl restart pnet-extd` from `updatePnetTLSSAN` (send `systemctl kill -s HUP pnet-extd` for audit logging; `tlsReloader` hot-reloads on next TLS handshake with `0` console drops).
-   - Record added temporary custom `nat0` CIDR rules and delete them cleanly inside `revert-pending`; wire `Wg0CIDR` update hook only when `/etc/wireguard` / `pnwg0` exists, and display host readiness in `subnets` response.
-4. **`configsets` Timeout & UI Errors (`AUD-04`):**
-   - Apply saved `ConfigScriptTimeout` to matching nodes via `/api/labs/session/nodes/edit` (`script_timeout`), add `ValidSafeName` validation on `export_pack`, and wrap all `configsets.js` handlers in `try/catch` with visible status feedback.
+   - Use `pnet-extctl mac exec` Go subcommand instead of `python3` + `sed` inside `overlays/eve-pnet-qemu-mac-hook`.
+3. **`netadmin` / `pnet-extctl` Cleanup (`AUD-08`):**
+   - Record added temporary custom `nat0` CIDR rules and delete them cleanly inside `revert-pending` (never inside unrelated subcommands such as `case "images":`).
 
 ### Phase 2 — High-Impact UX & Live Workspace Enhancements (`AUD-05`–`AUD-07`, `AUD-09`)
 1. **Console Policy & Auth Accuracy (`AUD-06`):**

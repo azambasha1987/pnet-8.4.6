@@ -120,11 +120,11 @@
 
 ### 3.2 `Azam/eve-pnet/` Upgrades (`v1.3.0-8.4.6`)
 1. **`Azam/eve-pnet/ui/loader.js` & `Azam/eve-pnet/ui/ext.css`:**
-   - Watch `data-theme-profile` alongside `class` & `data-theme`, expose `data-ep-profile` + `window.__evePnetLoader`, define clean CSS custom properties for `solarized-light`, `ocean-teal`, `mint-teal`, `high-contrast`, and `high-contrast-light`, and retire default `GAP-07` (`network-ipv6.js`) mount in favor of `8.4.6` native `pnet0` IPv6 (`eve_pnet_legacy_ipv6='1'` opt-in).
+   - Watch `data-theme-profile` alongside `class` & `data-theme`, expose `data-ep-profile` + `window.__evePnetLoader`, and define clean CSS custom properties for `solarized-light`, `ocean-teal`, `mint-teal`, `high-contrast`, and `high-contrast-light` (redundant `network-ipv6.js` removed in favor of `8.4.6` native `pnet0` IPv6).
 2. **`Azam/eve-pnet/ui/lab-ext/{logicalmap,bpf-builder,lab-ext,firstmac}.js`:**
    - Fix `logicalmap.js` `?node=` single-tab query + `^https?://` client guard.
    - Fix `bpf-builder.js` `ifObj.id` TAP resolution & replace dead `_blank` `/pnq-prototrace.php` link with safe JSON trace trigger / Protocol Inspector guide.
-   - Retire default `GAP-01` (`configsets.js`) pill onto `8.4.6` native Config Sets (`eve_pnet_legacy_configsets='1'` opt-in).
+   - Streamlined `lab-ext.js` onto `8.4.6` native Multi-Config Sets (`configsets` extension removed).
    - Add `try/catch` + `"Clear Node"` button in `firstmac.js`.
 3. **`Azam/eve-pnet/ui/console-ext/{split-workspace,smart-console}.js`:**
    - Persist split layout mode cleanly; upgrade Diff drawer with Left/Right pane `<select>`, `Refresh`, `Changes Only`, `Copy Diff`, and empty-state copy; upgrade Custom Triggers with per-rule `Delete ×`, regex syntax validation, and error feedback; harden Broadcast multi-browser dispatch.

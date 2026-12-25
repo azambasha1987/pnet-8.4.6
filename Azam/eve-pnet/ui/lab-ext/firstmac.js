@@ -1,8 +1,8 @@
-// GAP-04: Custom First-NIC & Dynamic N-NIC MAC Address Pinning + Satellite Auto-Sync
+// GAP-04: Multi-NIC MAC Address Pinning & Vendor OUI Presets (complements 8.4.6 native eth0 First MAC) + Satellite Sync
 import { apiJSON, createModal } from '/ext/loader.js?v=evepnet128';
 
 export async function openFirstMACModal() {
-  const { body } = createModal('Custom NIC MAC Address Pinning (Pre-Boot QEMU / Multi-NIC)');
+  const { body } = createModal('Multi-NIC MAC Pinning & Vendor OUI Generator (Pre-Boot QEMU)');
   const card = document.createElement('div');
   card.className = 'ep-card';
   card.innerHTML = `
