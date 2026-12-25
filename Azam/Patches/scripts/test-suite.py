@@ -1832,6 +1832,7 @@ def test_opt29_pending_templates_and_wrapper():
         ("intel/asav.yml", {"ram": 2048, "cpu": 1, "shutdown": 1, "qemu_nic": "virtio-net-pci"}),
         ("intel/iol.yml", {"ram": 512, "nvram": 1024}),
         ("intel/i86bi_linux.yml", {"ram": 512, "nvram": 1024}),
+        ("intel/iol2.yml", {"ram": 512, "nvram": 1024}),
         ("intel/netdevops.yml", {"ram": 2048, "mtu": 1500, "console_2nd": "telnet"}),
         ("intel/linux.yml", {"ram": 2048, "qemu_nic": "virtio-net-pci"}),
     ]
@@ -1860,6 +1861,14 @@ def test_opt29_pending_templates_and_wrapper():
         xqo = str(xd.get("qemu_options") or "")
         if "virtio-balloon-pci" not in xqo:
             return False, f"{xrdvr_p} missing virtio-balloon-pci fix: {xqo}"
+
+    for vj_rel in ("amd/vjunosevo.yml", "amd/vjunosevo23.yml"):
+        vjp = f"/opt/unetlab/html/templates/{vj_rel}"
+        if os.path.isfile(vjp):
+            vjd = _yaml.safe_load(open(vjp, "r", encoding="utf-8", errors="ignore").read()) or {}
+            vjqo = str(vjd.get("qemu_options") or "")
+            if "svm=on" in vjqo or "svm=off" in vjqo:
+                return False, f"{vjp} retains invalid -machine svm= flag: {vjqo}"
 
     viosl2_p = "/opt/unetlab/html/templates/intel/viosl2.yml"
     if os.path.isfile(viosl2_p):

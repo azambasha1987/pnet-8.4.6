@@ -176,22 +176,30 @@ def _rewrite_qemu_options(opts, tmpl_base, is_x86, full_text, is_graphical_keep=
         if tok_lc == "-no-hpet":
             i += 1
             continue
+        if tok_lc == "-machine" or tok == "-M":
+            if i + 1 < len(tokens):
+                mval = tokens[i + 1]
+                if tmpl_lc in _HEADLESS_MIGRATE_TEMPLATES or tmpl_lc == "asav":
+                    mval = re.sub(r"(^|,|type=)pc(?:-i440fx)?-[0-4]\.[0-9]+(?:\.[0-9]+)?(,|$)", r"\1pc\2", mval)
+                mval = re.sub(r"(^|,)svm=(?:on|off)(,|$)", r"\1\2", mval, flags=re.IGNORECASE)
+                mval = re.sub(r",,+", ",", mval).strip(",")
+                cleaned.extend([tok, mval])
+                i += 2
+                continue
+        if tok_lc.startswith("-machine=") or tok.startswith("-M="):
+            flag, mval = tok.split("=", 1)
+            if tmpl_lc in _HEADLESS_MIGRATE_TEMPLATES or tmpl_lc == "asav":
+                mval = re.sub(r"(^|,|type=)pc(?:-i440fx)?-[0-4]\.[0-9]+(?:\.[0-9]+)?(,|$)", r"\1pc\2", mval)
+            mval = re.sub(r"(^|,)svm=(?:on|off)(,|$)", r"\1\2", mval, flags=re.IGNORECASE)
+            mval = re.sub(r",,+", ",", mval).strip(",")
+            cleaned.append(f"{flag}={mval}")
+            i += 1
+            continue
         if tmpl_lc in _HEADLESS_MIGRATE_TEMPLATES or tmpl_lc == "asav":
             if tok_lc in ("-serial", "-display") and nxt in ("mon:stdio", "none"):
                 i += 2
                 continue
             if tok_lc in ("-serial=mon:stdio", "-serial=none", "-display=none"):
-                i += 1
-                continue
-            if tok_lc in ("-machine", "-m") and i + 1 < len(tokens):
-                mval = re.sub(r"(^|,|type=)pc(?:-i440fx)?-[0-4]\.[0-9]+(?:\.[0-9]+)?(,|$)", r"\1pc\2", tokens[i + 1])
-                cleaned.extend([tok, mval])
-                i += 2
-                continue
-            if tok_lc.startswith(("-machine=", "-m=")):
-                flag, mval = tok.split("=", 1)
-                mval = re.sub(r"(^|,|type=)pc(?:-i440fx)?-[0-4]\.[0-9]+(?:\.[0-9]+)?(,|$)", r"\1pc\2", mval)
-                cleaned.append(f"{flag}={mval}")
                 i += 1
                 continue
         if skip_balloon and tok_lc == "-device" and nxt.startswith("virtio-balloon"):
@@ -514,11 +522,12 @@ def optimize_device_templates(template_root=TEMPLATE_ROOT):
 
 
 def optimize_misc_templates(template_root=TEMPLATE_ROOT):
-    """Optimize non-QEMU templates (iol.yml & i86bi_linux.yml ram 1024->512, netdevops.yml ram 4096->2048)."""
+    """Optimize non-QEMU templates (iol/i86bi_linux/iol2 ram 1024->512, netdevops.yml ram 4096->2048)."""
     changed_n = 0
     rules = {
         "iol.yml": (r"^(ram:[ \t]*)1024([ \t]*(?:#.*)?)$", r"\g<1>512\2"),
         "i86bi_linux.yml": (r"^(ram:[ \t]*)1024([ \t]*(?:#.*)?)$", r"\g<1>512\2"),
+        "iol2.yml": (r"^(ram:[ \t]*)1024([ \t]*(?:#.*)?)$", r"\g<1>512\2"),
         "netdevops.yml": (r"^(ram:[ \t]*)4096([ \t]*(?:#.*)?)$", r"\g<1>2048\2"),
     }
     for arch_dir in ("intel", "amd"):
