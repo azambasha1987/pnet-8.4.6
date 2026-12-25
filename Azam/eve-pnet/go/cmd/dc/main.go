@@ -81,9 +81,13 @@ func main() {
 			err = fmt.Errorf("usage: dc load <input.tar|input.tar.zst>")
 			break
 		}
-		if derr := dockerext.CheckFreeDisk(filepath.Dir(args[0]), 512<<20); derr == nil {
-			// Also check /var/lib/docker
-			_ = dockerext.CheckFreeDisk("/var/lib/docker", 2<<30)
+		if derr := dockerext.CheckFreeDisk(filepath.Dir(args[0]), 512<<20); derr != nil {
+			err = derr
+			break
+		}
+		if derr := dockerext.CheckFreeDisk("/var/lib/docker", 2<<30); derr != nil {
+			err = derr
+			break
 		}
 		f, ferr := os.Open(args[0])
 		if ferr != nil {

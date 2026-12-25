@@ -2,6 +2,7 @@
 """
 PNET-GO Non-Destructive Stopped QEMU Overlay Compactor
 Safely re-sparsifies and compresses stopped PNETLab node overlays under
+/opt/unetlab/tmp/<lab_session>/<node_session>/*.qcow2 (8.4.x) and legacy
 /opt/unetlab/tmp/<pod>/<session>/<nid>/*.qcow2 WITHOUT wiping or resetting
 any mid-lab node configuration, databases, certificates, or saved state.
 """
@@ -11,6 +12,7 @@ import glob
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -60,19 +62,28 @@ def _fmt_bytes(num):
 
 
 def _running_sessions_and_pids():
-    """Return set of running node_session_id ints and running QEMU cmdline text."""
+    """Return (running_nids, ps_txt, db_ok). Fails closed when DB exists but cannot be queried."""
     running_nids = set()
+    db_ok = True
     if os.path.isfile(PNET_DB):
+        con = None
         try:
             con = sqlite3.connect(f"file:{PNET_DB}?mode=ro", uri=True, timeout=3)
-            for (ns_id,) in con.execute("SELECT node_session_id FROM node_sessions WHERE node_session_running = 1"):
+            for (ns_id,) in con.execute(
+                "SELECT node_session_id FROM node_sessions WHERE node_session_running IS NOT NULL AND node_session_running != 0"
+            ):
                 running_nids.add(str(ns_id))
-            con.close()
         except Exception:
-            pass
+            db_ok = False
+        finally:
+            if con is not None:
+                try:
+                    con.close()
+                except Exception:
+                    pass
     ps_res = subprocess.run(["pgrep", "-af", "qemu-system"], capture_output=True, text=True)
     ps_txt = ps_res.stdout if ps_res.returncode == 0 else ""
-    return running_nids, ps_txt
+    return running_nids, ps_txt, db_ok
 
 
 def _file_busy(path, nid, running_nids, ps_txt):
@@ -81,7 +92,10 @@ def _file_busy(path, nid, running_nids, ps_txt):
     parent_dir = os.path.dirname(os.path.realpath(path))
     if parent_dir in ps_txt or f"/{nid}/" in ps_txt or f"vunl{nid}_" in ps_txt:
         return True, "active QEMU process"
-    fuser = subprocess.run(["fuser", os.path.realpath(path)], capture_output=True)
+    fuser_bin = shutil.which("fuser")
+    if not fuser_bin:
+        return True, "fuser unavailable (fail-safe)"
+    fuser = subprocess.run([fuser_bin, os.path.realpath(path)], capture_output=True)
     if fuser.returncode == 0:
         return True, "file open in process"
     return False, ""
@@ -98,11 +112,17 @@ def _qemu_info(path):
 
 
 def _overlay_candidates():
-    pattern = os.path.join(TMP_ROOT, "*", "*", "*", "*.qcow2")
-    return sorted(
-        p for p in glob.glob(pattern)
-        if os.path.isfile(p) and ".compact.tmp." not in p
-    )
+    # Support both PNetLab 8.4.x 2-level (/tmp/<lab_session>/<node_session>/*.qcow2)
+    # and legacy 3-level (/tmp/<pod>/<uuid>/<nid>/*.qcow2) layouts.
+    found = set()
+    for pat in (
+        os.path.join(TMP_ROOT, "*", "*", "*.qcow2"),
+        os.path.join(TMP_ROOT, "*", "*", "*", "*.qcow2"),
+    ):
+        for p in glob.glob(pat):
+            if os.path.isfile(p) and not os.path.islink(p) and ".compact.tmp." not in p:
+                found.add(p)
+    return sorted(found)
 
 
 def compact_one(ovl_path, running_nids, ps_txt, min_bytes=128 * 1024 * 1024,
@@ -115,7 +135,10 @@ def compact_one(ovl_path, running_nids, ps_txt, min_bytes=128 * 1024 * 1024,
     if busy:
         return "skip-busy", 0, 0, f"SKIP (running: {why})"
 
-    st = os.stat(ovl_path)
+    try:
+        st = os.stat(ovl_path)
+    except OSError:
+        return "skip-gone", 0, 0, "SKIP (overlay disappeared)"
     if not force and min_age_sec > 0 and (time.time() - st.st_mtime) < min_age_sec:
         return "skip-recent", 0, 0, f"SKIP (modified < {int(min_age_sec)}s ago)"
 
@@ -129,9 +152,12 @@ def compact_one(ovl_path, running_nids, ps_txt, min_bytes=128 * 1024 * 1024,
         return "skip-nonqcow", 0, 0, "SKIP (not a valid qcow2)"
 
     backing = info.get("backing-filename")
-    backing_fmt = info.get("backing-filename-format") or "qcow2"
     if not backing:
         return "skip-noback", 0, 0, "SKIP (no backing file; refusing standalone image)"
+    backing_fmt = info.get("backing-filename-format")
+    if not backing_fmt:
+        binfo = _qemu_info(backing)
+        backing_fmt = (binfo or {}).get("format") or "qcow2"
 
     if template_filter:
         if template_filter.lower() not in backing.lower():
@@ -168,6 +194,20 @@ def compact_one(ovl_path, running_nids, ps_txt, min_bytes=128 * 1024 * 1024,
             if isinstance(cache, dict):
                 cache[ovl_path] = [st.st_size, st.st_mtime_ns]
             return "unchanged", actual_before, actual_before, f"KEEP ({_fmt_bytes(actual_before)}, already optimal)"
+
+        # Re-verify overlay is still stopped & unmodified immediately before swapping inodes
+        cur_nids, cur_ps, cur_db_ok = _running_sessions_and_pids()
+        if not cur_db_ok:
+            return "skip-busy", actual_before, actual_before, "SKIP (DB unreadable before swap)"
+        busy_now, why_now = _file_busy(ovl_path, nid, cur_nids, cur_ps)
+        if busy_now:
+            return "skip-busy", actual_before, actual_before, f"SKIP (became busy before swap: {why_now})"
+        try:
+            st_now = os.stat(ovl_path)
+        except OSError:
+            return "skip-gone", actual_before, actual_before, "SKIP (overlay disappeared before swap)"
+        if (st_now.st_size, st_now.st_mtime_ns) != (st.st_size, st.st_mtime_ns):
+            return "skip-busy", actual_before, actual_before, "SKIP (overlay modified during compaction)"
 
         os.chown(tmp_out, st.st_uid, st.st_gid)
         os.chmod(tmp_out, st.st_mode & 0o7777)
@@ -208,7 +248,10 @@ def main():
         if fcntl is not None:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
 
-        running_nids, ps_txt = _running_sessions_and_pids()
+        running_nids, ps_txt, db_ok = _running_sessions_and_pids()
+        if not db_ok:
+            print("[WARN] PNETLab DB unreadable; refusing compaction (fail-closed).")
+            return 1
         candidates = _overlay_candidates()
         if not candidates:
             print("[OK] No stopped QEMU overlays found under /opt/unetlab/tmp.")

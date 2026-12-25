@@ -220,7 +220,7 @@ func EnsureTemplateForImage(repo, tier string) error {
 // ImageExists verifies that imageRef exists in local Docker Engine before streaming headers.
 func (c *Client) ImageExists(ctx context.Context, imageRef string) error {
 	imageRef = strings.TrimSpace(imageRef)
-	if imageRef == "" || strings.ContainsAny(imageRef, ";|&`$\\\"'") {
+	if imageRef == "" || strings.ContainsAny(imageRef, ";|&`$\\\"'\r\n\t ") {
 		return errors.New("invalid image reference")
 	}
 	u := fmt.Sprintf("http://docker/images/%s/json", url.PathEscape(imageRef))
@@ -279,20 +279,29 @@ func (c *Client) StreamImport(ctx context.Context, useZstd bool, src io.Reader) 
 	var waitFn func() error
 
 	if useZstd {
+		zctx, zcancel := context.WithCancel(ctx)
 		pr, pw := io.Pipe()
-		zcmd := exec.CommandContext(ctx, "zstd", "-d", "-q", "-c")
+		zcmd := exec.CommandContext(zctx, "zstd", "-d", "-q", "-c")
 		zcmd.Stdin = src
 		zcmd.Stdout = pw
 		if err := zcmd.Start(); err != nil {
+			zcancel()
+			_ = pr.Close()
 			_ = pw.Close()
 			return fmt.Errorf("start zstd decompressor: %w", err)
 		}
+		done := make(chan error, 1)
 		go func() {
 			err := zcmd.Wait()
 			_ = pw.CloseWithError(err)
+			done <- err
+		}()
+		defer func() {
+			zcancel()
+			_ = pr.Close()
 		}()
 		loadBody = pr
-		waitFn = func() error { return nil }
+		waitFn = func() error { return <-done }
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://docker/images/load?quiet=1", loadBody)
@@ -306,7 +315,9 @@ func (c *Client) StreamImport(ctx context.Context, useZstd bool, src io.Reader) 
 	}
 	defer resp.Body.Close()
 	if waitFn != nil {
-		_ = waitFn()
+		if zerr := waitFn(); zerr != nil {
+			return fmt.Errorf("zstd decompression failed: %w", zerr)
+		}
 	}
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -319,7 +330,7 @@ func (c *Client) StreamImport(ctx context.Context, useZstd bool, src io.Reader) 
 func (c *Client) SyncToSatellite(ctx context.Context, imageRef, satHost string) error {
 	imageRef = strings.TrimSpace(imageRef)
 	satHost = strings.TrimSpace(satHost)
-	if imageRef == "" || satHost == "" || strings.ContainsAny(satHost, ";|&`$\\\"' ") {
+	if imageRef == "" || satHost == "" || strings.ContainsAny(satHost, ";|&`$\\\"' \t\r\n@:") || strings.HasPrefix(satHost, "-") {
 		return errors.New("invalid satellite host or image ref")
 	}
 	pr, pw := io.Pipe()

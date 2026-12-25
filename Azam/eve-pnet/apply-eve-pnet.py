@@ -221,6 +221,29 @@ def restore_qemu_hooks(backup_root, dry_run=False):
     return restored
 
 
+def _atomic_swap_tree(src_dir, dst_dir):
+    parent = os.path.dirname(dst_dir)
+    os.makedirs(parent, exist_ok=True)
+    tmp_dir = f"{dst_dir}.tmp.{os.getpid()}"
+    old_dir = f"{dst_dir}.old.{os.getpid()}"
+    if os.path.exists(tmp_dir):
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+    if os.path.exists(old_dir):
+        shutil.rmtree(old_dir, ignore_errors=True)
+    shutil.copytree(src_dir, tmp_dir)
+    try:
+        if os.path.exists(dst_dir):
+            os.replace(dst_dir, old_dir)
+        os.replace(tmp_dir, dst_dir)
+    except Exception:
+        if os.path.exists(old_dir) and not os.path.exists(dst_dir):
+            os.replace(old_dir, dst_dir)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
+    if os.path.exists(old_dir):
+        shutil.rmtree(old_dir, ignore_errors=True)
+
+
 def apply_all(args):
     root = os.path.abspath(args.root) if args.root != "/" else "/"
     backup_root = pjoin(root, "/var/lib/eve-pnet/backups")
@@ -257,14 +280,14 @@ def apply_all(args):
         for f in ("apply-eve-pnet.sh", "apply-eve-pnet.py", "eve-pnet-manifest.json"):
             sp = os.path.join(SCRIPT_DIR, f)
             if os.path.isfile(sp):
-                shutil.copy2(sp, os.path.join(stage_dir, f))
+                tmp_f = os.path.join(stage_dir, f"{f}.tmp.{os.getpid()}")
+                shutil.copy2(sp, tmp_f)
+                os.replace(tmp_f, os.path.join(stage_dir, f))
         for sub in ("bin", "overlays", "services", "system", "ui"):
             sd = os.path.join(SCRIPT_DIR, sub)
             dd = os.path.join(stage_dir, sub)
             if os.path.isdir(sd):
-                if os.path.exists(dd):
-                    shutil.rmtree(dd)
-                shutil.copytree(sd, dd)
+                _atomic_swap_tree(sd, dd)
 
     q_count = link_qemu_hooks(root, backup_root, dry_run=dry)
     print(f"[OK] Linked {q_count} QEMU version wrapper symlink(s) -> eve-pnet-qemu-mac-hook.")
@@ -310,12 +333,10 @@ def apply_all(args):
         if os.path.isfile(src):
             atomic_copy(src, pjoin(root, dst_abs), mode, dry_run=dry, backup_root=backup_root, sys_root=root)
 
-    # Deploy /opt/unetlab/html/ext/ without touching upstream index.html or lab-shell.*.js
+    # Deploy /opt/unetlab/html/ext/ atomically without touching upstream index.html or lab-shell.*.js
     ext_ui_dst = pjoin(root, "/opt/unetlab/html/ext")
     if not dry and os.path.isdir(os.path.join(SCRIPT_DIR, "ui")):
-        if os.path.exists(ext_ui_dst):
-            shutil.rmtree(ext_ui_dst)
-        shutil.copytree(os.path.join(SCRIPT_DIR, "ui"), ext_ui_dst)
+        _atomic_swap_tree(os.path.join(SCRIPT_DIR, "ui"), ext_ui_dst)
 
     # Sign docker_dind.yml via PNETLab's own template manifest tool so pnetlab-execd allows it
     if root == "/" and not dry and os.path.isfile("/opt/unetlab/scripts/pnetlab-template-sign"):
@@ -330,6 +351,13 @@ def apply_all(args):
     if apache_up:
         env_body = "EVE_PNET_LISTEN=127.0.0.1:8028\nEVE_PNET_HTTP_REDIRECT=\nEVE_PNET_NO_TLS=1\n"
         backup_and_write_text(env_path, env_body, 0o644, backup_root, sys_root=root, dry_run=dry)
+        sock_override = pjoin(root, "/etc/systemd/system/pnetlab-webd.socket.d/override.conf")
+        if not dry and os.path.isfile(sock_override):
+            os.remove(sock_override)
+            try:
+                os.rmdir(os.path.dirname(sock_override))
+            except OSError:
+                pass
         print("[OK] Detected active Apache reverse proxy: pnet-extd configured on 127.0.0.1:8028.")
     else:
         env_body = "EVE_PNET_LISTEN=:443\nEVE_PNET_HTTP_REDIRECT=:80\nEVE_PNET_NO_TLS=0\n"
@@ -388,18 +416,23 @@ def quiesce_ingress(args):
 def check_state(args):
     root = os.path.abspath(args.root) if args.root != "/" else "/"
     failures = []
-    for p in ("/usr/local/sbin/pnet-extctl", "/usr/local/sbin/eve-pnet-qemu-mac-hook"):
+    for p in ("/usr/local/sbin/pnet-extctl", "/usr/local/sbin/eve-pnet-qemu-mac-hook",
+              "/etc/apt/apt.conf.d/99-eve-pnet-patches", "/etc/systemd/system/eve-pnet-postupgrade.path"):
         if not os.path.isfile(pjoin(root, p)):
             failures.append(f"missing {p}")
     is_sat = os.path.isfile(pjoin(root, "/etc/eve-pnet/satellite.mode")) or args.satellite or is_satellite_role(root)
     if not is_sat:
         for p in ("/usr/local/sbin/pnet-extd", "/usr/local/bin/dc", "/opt/unetlab/html/ext/loader.js",
                   "/opt/unetlab/html/templates/intel/docker_dind.yml", "/etc/systemd/system/pnet-extd.service",
-                  "/etc/systemd/system/eve-pnet-failsafe.service"):
+                  "/etc/systemd/system/eve-pnet-failsafe.service", "/etc/default/eve-pnet"):
             if not os.path.isfile(pjoin(root, p)):
                 failures.append(f"missing {p}")
+        if not is_apache_active(root=root):
+            sock_ov = pjoin(root, "/etc/systemd/system/pnetlab-webd.socket.d/override.conf")
+            if not os.path.isfile(sock_ov):
+                failures.append("missing /etc/systemd/system/pnetlab-webd.socket.d/override.conf")
         if root == "/":
-            for unit in ("pnet-extd.service", "pnetlab-webd.socket", "pnetlab-webd.service"):
+            for unit in ("pnet-extd.service", "pnetlab-webd.socket", "pnetlab-webd.service", "eve-pnet-postupgrade.path"):
                 rc, out, _ = run_cmd(["systemctl", "is-active", unit], root=root)
                 if rc != 0 or out != "active":
                     failures.append(f"{unit} is {out or 'inactive'}")
@@ -432,19 +465,23 @@ def rollback_all(args):
     q_rest = restore_qemu_hooks(backup_root, dry_run=dry)
     print(f"[OK] Restored {q_rest} QEMU symlink(s).")
 
-    # Restore backed-up modified files cleanly
+    # Restore backed-up modified files atomically and avoid deleting restored paths
+    restored_paths = set()
     if os.path.isdir(backup_root) and not dry:
         for dp, _, fns in os.walk(backup_root):
             for fn in fns:
                 if fn == "qemu-symlinks.json" or fn.endswith((".pre-pending.json", ".pre-pending.conf", ".pre-san")):
                     continue
                 bfile = os.path.join(dp, fn)
-                rel = os.path.relpath(bfile, backup_root)
+                rel = os.path.relpath(bfile, backup_root).replace("\\", "/")
                 target = pjoin(root, "/" + rel)
                 os.makedirs(os.path.dirname(target), exist_ok=True)
-                shutil.copy2(bfile, target)
+                tmp_t = f"{target}.tmp.{os.getpid()}"
+                shutil.copy2(bfile, tmp_t)
+                os.replace(tmp_t, target)
+                restored_paths.add("/" + rel)
 
-    # Remove eve-pnet deployed files
+    # Remove eve-pnet deployed files (skip paths just restored from backup)
     for abs_p in (
         "/usr/local/sbin/pnet-extd",
         "/usr/local/sbin/pnet-extctl",
@@ -464,6 +501,8 @@ def rollback_all(args):
         "/opt/unetlab/html/templates/intel/docker_dind.yml",
         "/opt/unetlab/html/templates/amd/docker_dind.yml",
     ):
+        if abs_p in restored_paths:
+            continue
         tp = pjoin(root, abs_p)
         if os.path.lexists(tp) and not dry:
             os.remove(tp)
@@ -511,6 +550,8 @@ def main():
         sys.exit(rollback_all(args))
     if args.quiesce_ingress:
         sys.exit(quiesce_ingress(args))
+    if args.reconcile and check_state(args) == 0:
+        sys.exit(0)
     sys.exit(apply_all(args))
 
 

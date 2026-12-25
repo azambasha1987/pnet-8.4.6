@@ -736,8 +736,11 @@ def rollback(root="/", dry_run=False):
             if dry_run:
                 log(f"Would restore {dst} from {orig}", "INFO")
             else:
-                shutil.copy2(orig, dst)
+                tmp_d = f"{dst}.tmp.{os.getpid()}"
+                shutil.copy2(orig, tmp_d)
+                os.replace(tmp_d, dst)
                 _fix_perms(dst, 0o755 if dst.endswith(".py") else 0o644)
+                os.remove(orig)
                 log(f"Restored {dst}", "FIXED")
             n += 1
     for p in sorted(glob.glob(_rp(root, "/opt/unetlab/html/themes/*/js/pnetlab-bgp-waterfall-enhancements.js"))):

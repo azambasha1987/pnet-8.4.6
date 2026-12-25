@@ -128,8 +128,9 @@ def add_code_block(doc, code_text):
     p.paragraph_format.space_before = Pt(0)
     p.paragraph_format.space_after = Pt(0)
     p.paragraph_format.line_spacing = 1.15
-    for line in code_text.strip().splitlines():
-        if p.text:
+    lines = code_text.strip("\r\n").splitlines()
+    for idx_l, line in enumerate(lines):
+        if idx_l > 0:
             p = cell.add_paragraph()
             p.paragraph_format.space_before = Pt(0)
             p.paragraph_format.space_after = Pt(0)
@@ -369,14 +370,14 @@ cd /opt/pnet-8.4.6""")
     add_paragraph(doc, "Sanitize any Windows CRLF line endings and enforce executable permissions across all shell/Python scripts and helpers:")
     add_code_block(doc, 
 r"""cd /opt/pnet-8.4.6
-find . -maxdepth 5 -type f \( -name '*.sh' -o -name '*.py' -o -name 'pnet-qemu-wrapper' -o -name 'pnet-azam-selfheal' -o -name 'eve-pnet-selfheal' -o -name 'eve-pnet-qemu-mac-hook' \) -exec sed -i 's/\r$//' {} +
-find . -maxdepth 5 -type f \( -name '*.sh' -o -name '*.py' -o -name 'pnet-qemu-wrapper' -o -name 'pnet-azam-selfheal' -o -name 'eve-pnet-selfheal' -o -name 'eve-pnet-qemu-mac-hook' \) -exec chmod +x {} +""")
+find . -maxdepth 5 -type f \( -name '*.sh' -o -name '*.py' -o -name 'pnet-qemu-wrapper' -o -name 'pnet-docker-wrapper' -o -name 'pnet-nsenter-wrapper' -o -name 'pnet-rrsync' -o -name 'pnet-azam-selfheal' -o -name 'eve-pnet-selfheal' -o -name 'eve-pnet-qemu-mac-hook' \) -exec sed -i 's/\r$//' {} +
+find . -maxdepth 5 -type f \( -name '*.sh' -o -name '*.py' -o -name 'pnet-qemu-wrapper' -o -name 'pnet-docker-wrapper' -o -name 'pnet-nsenter-wrapper' -o -name 'pnet-rrsync' -o -name 'pnet-azam-selfheal' -o -name 'eve-pnet-selfheal' -o -name 'eve-pnet-qemu-mac-hook' \) -exec chmod +x {} +""")
 
     add_heading_2(doc, "Step 3: Run the Master Production Installer")
     add_paragraph(doc, "Execute the production installation script on the Master host (reboots automatically on completion; supported flags: --no-reboot, --unsigned-dev-bundle, --force-reinstall):")
     add_code_block(doc, "sudo bash install-pnetlab-8.4.6-resolute.sh")
     add_callout(doc, "[AUTOMATED] Pre-Verify Patches + Post-Verify Skins & eve-pnet Pipeline (Azam/)",
-        "Right before upstream verification (log \"=== Verification ===\"), the installer triggers Azam/Patches/apply-fixes.sh "
+        "Right before Step 14 (\"Checking the engine database...\"), the installer triggers Azam/Patches/apply-fixes.sh "
         "(invoking apply-fixes.py and apply-optimizations.sh). After all upstream verification checks pass (keeping webd_holds_web_ports intact), "
         "it runs Azam/Customization/scripts/install-azam-skins.py --apply (staging /usr/local/lib/pnet-azam-customization/ and preserving stock themes by default unless --default-skin is passed) "
         "and Azam/eve-pnet/apply-eve-pnet.sh (deploying pnet-extd on :443/:80 with /etc/pnetlab/role.conf auto-detection and APT self-healing). "
@@ -384,8 +385,8 @@ find . -maxdepth 5 -type f \( -name '*.sh' -o -name '*.py' -o -name 'pnet-qemu-w
         "/etc/apt/apt.conf.d/99-pnetlab-azam-patches (DPkg::Post-Invoke), and pnet-azam-postupgrade.path watching /var/lib/dpkg/info/pnetlab-go*.list. "
         "Key fixes include Pure Go TLS/proxy reconciliation, ELF .gopclntab export limit & internal/labname path validator patching (dots, spaces, '&', symbols), "
         "rebased 8.4.6 config_*.py overlays, zz-pnetlab-qemu.conf sysctl precedence, pnet-post-ovfstartup.sh KVM halt_poll_ns=0 tuning, 80-ifupdown.rules dracut/initramfs cleanup, "
-        "SQLite WAL ownership, 5-minute pnet-lab-sanitizer.timer & satellite orphan cleanup, cache=none nxosv9k RAM optimization & pnet-qemu-wrapper, "
-        "ZRAM zstd, THP=never, pnet-ksm-burst (10000/10ms -> 2000/20ms preserving 8.4.x swappiness=10), universal UI panel fixes, and symmetric Fit View centering (?v=azam3).")
+        "SQLite WAL ownership, 5-minute pnet-lab-sanitizer.timer & 2-minute pnet-sat-orphan-cleanup.timer, cache=none nxosv9k RAM optimization & pnet-qemu-wrapper, "
+        "ZRAM zstd, THP=never, pnet-ksm-burst (10000/10ms -> 2000/20ms preserving 8.4.x swappiness=10), universal UI panel fixes, and symmetric Fit View centering (?v=azam-<sha8>).")
     add_paragraph(doc, "The installer executes sequentially across 14 numbered steps ([1/14] through [14/14]) with a progress UI and full logging to /var/log/install-pnetlab-resolute.log:")
 
     phase_headers = ["Installer Steps", "Stage Title", "Key Operations"]
@@ -456,8 +457,8 @@ cd /opt/pnet-8.4.6""")
     add_heading_2(doc, "Step 2: Enforce Permissions & Sanitize Line Endings")
     add_code_block(doc, 
 r"""cd /opt/pnet-8.4.6
-find . -maxdepth 5 -type f \( -name '*.sh' -o -name '*.py' -o -name 'pnet-qemu-wrapper' -o -name 'pnet-azam-selfheal' -o -name 'eve-pnet-selfheal' -o -name 'eve-pnet-qemu-mac-hook' \) -exec sed -i 's/\r$//' {} +
-find . -maxdepth 5 -type f \( -name '*.sh' -o -name '*.py' -o -name 'pnet-qemu-wrapper' -o -name 'pnet-azam-selfheal' -o -name 'eve-pnet-selfheal' -o -name 'eve-pnet-qemu-mac-hook' \) -exec chmod +x {} +""")
+find . -maxdepth 5 -type f \( -name '*.sh' -o -name '*.py' -o -name 'pnet-qemu-wrapper' -o -name 'pnet-docker-wrapper' -o -name 'pnet-nsenter-wrapper' -o -name 'pnet-rrsync' -o -name 'pnet-azam-selfheal' -o -name 'eve-pnet-selfheal' -o -name 'eve-pnet-qemu-mac-hook' \) -exec sed -i 's/\r$//' {} +
+find . -maxdepth 5 -type f \( -name '*.sh' -o -name '*.py' -o -name 'pnet-qemu-wrapper' -o -name 'pnet-docker-wrapper' -o -name 'pnet-nsenter-wrapper' -o -name 'pnet-rrsync' -o -name 'pnet-azam-selfheal' -o -name 'eve-pnet-selfheal' -o -name 'eve-pnet-qemu-mac-hook' \) -exec chmod +x {} +""")
 
     add_heading_2(doc, "Step 3: Run Satellite Production Installer (--no-reboot)")
     add_paragraph(doc, 
@@ -616,11 +617,13 @@ ls -ld /opt/unetlab/html
 systemctl status guacd --no-pager
 systemctl status pnet-shell-lane.socket --no-pager
 
-# 4. Verify path validator & ELF export limit checks
+# 4. Verify path validator, ELF export limit & SQLite WAL pool checks
 sudo python3 /opt/pnet-8.4.6/Azam/Patches/scripts/patch-path-validator.py --check
 # Expected: Exit status 0 and all 5 validators report [UPSTREAM RESOLVED] ... Already Patched
 sudo python3 /opt/pnet-8.4.6/Azam/Patches/scripts/patch-export-limits.py --check
 # Expected: [UPSTREAM RESOLVED] No legacy 10,000-item / 1 GiB archive cap
+sudo python3 /opt/pnet-8.4.6/Azam/Patches/scripts/patch-webd-sqlite.py --check
+# Expected: [UPSTREAM RESOLVED] pnetlab-webd: store.Open SetMaxOpenConns(1) active
 
 # 5. Verify 36-point hypervisor, UI/observability & Solution 1 self-healing test suite
 sudo python3 -B /opt/pnet-8.4.6/Azam/Patches/scripts/test-suite.py

@@ -10,15 +10,18 @@ Usage:
   python3 Azam/Patches/apply-fixes.py --rollback  # Rollback bundle and host UI/binary patches
 """
 
+import ast
 import email.utils
 import glob
 import hashlib
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tokenize
 import warnings
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -85,10 +88,18 @@ def load_manifest():
 
 def _atomic_write_text(path, text, mode=0o644):
     tmp_path = f"{path}.tmp.{os.getpid()}"
-    with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(text.replace("\r\n", "\n"))
-    os.chmod(tmp_path, mode)
-    os.replace(tmp_path, path)
+    try:
+        with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text.replace("\r\n", "\n"))
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
 
 
 def find_target_file(glob_pattern):
@@ -561,11 +572,15 @@ def reconcile_pnetlab_debs(dry_run=False, check_mode=False):
         return False if check_mode else True
 
     if needs_lf_fix:
-        with open(pkg_path, "wb") as f:
+        tmp_pkg = f"{pkg_path}.tmp.{os.getpid()}"
+        with open(tmp_pkg, "wb") as f:
             f.write(normalized_pkg)
+        os.replace(tmp_pkg, pkg_path)
 
-    with gzip.GzipFile(pkg_gz_path, "wb", mtime=0) as f_out:
+    tmp_gz = f"{pkg_gz_path}.tmp.{os.getpid()}"
+    with gzip.GzipFile(tmp_gz, "wb", mtime=0) as f_out:
         f_out.write(normalized_pkg)
+    os.replace(tmp_gz, pkg_gz_path)
 
     with open(pkg_gz_path, "rb") as f:
         gz_bytes = f.read()
@@ -588,8 +603,10 @@ def reconcile_pnetlab_debs(dry_run=False, check_mode=False):
         f" {hashlib.sha512(gz_bytes).hexdigest()} {gz_len:>16} Packages.gz",
         "",
     ]
-    with open(rel_path, "wb") as f:
+    tmp_rel = f"{rel_path}.tmp.{os.getpid()}"
+    with open(tmp_rel, "wb") as f:
         f.write("\n".join(lines).encode("utf-8"))
+    os.replace(tmp_rel, rel_path)
 
     log("pnetlab-debs repository index and checksums: Normalized to LF and updated Release checksums.", "APPLIED")
     return True
@@ -740,8 +757,8 @@ def _reconcile_web_ingress(dry_run=False, check_mode=False):
     pkg_socket_exists = os.path.exists("/lib/systemd/system/pnetlab-webd.socket") or os.path.exists("/usr/lib/systemd/system/pnetlab-webd.socket")
     if pkg_socket_exists:
         is_masked = os.path.islink(socket_unit) and os.readlink(socket_unit) == "/dev/null"
-        r_sock_act = subprocess.run(["systemctl", "is-active", "--quiet", "pnetlab-webd.socket"]).returncode == 0
-        r_sock_ena = subprocess.run(["systemctl", "is-enabled", "--quiet", "pnetlab-webd.socket"]).returncode == 0
+        r_sock_act = subprocess.run(["systemctl", "is-active", "--quiet", "pnetlab-webd.socket"], timeout=5).returncode == 0
+        r_sock_ena = subprocess.run(["systemctl", "is-enabled", "--quiet", "pnetlab-webd.socket"], timeout=5).returncode == 0
 
         if is_apache:
             desired_sock = (
@@ -829,15 +846,125 @@ def _reconcile_web_ingress(dry_run=False, check_mode=False):
 
 
 def _normalize_config_script_escapes(script_name, src):
-    """Escape Python 3.12+ invalid regex escapes in stock upstream config_* scripts."""
-    rules = {
-        "config_ceos.py": ((r"\$", r"\\$"), (r"\(", r"\\(")),
-        "config_junosvex.py": ((r"\w", r"\\w"),),
+    """Escape Python 3.12+ invalid regex escapes ONLY inside non-raw string literals."""
+    bad_chars = {
+        "config_ceos.py": ("$", "("),
+        "config_junosvex.py": ("w",),
     }.get(script_name, ())
-    out = src
-    for bad_esc, raw_esc in rules:
-        out = re.sub(r"(?<!\\)" + re.escape(bad_esc), lambda _m, rep=raw_esc: rep, out)
-    return out
+    if not bad_chars:
+        return src
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(src).readline))
+    except tokenize.TokenError:
+        return src
+    new_tokens = []
+    changed = False
+    for tok in tokens:
+        if tok.type == tokenize.STRING:
+            sval = tok.string
+            q_idx = min([i for i in (sval.find("'"), sval.find('"')) if i != -1])
+            prefix = sval[:q_idx]
+            if "r" not in prefix.lower():
+                quote = sval[q_idx:q_idx + 3] if sval[q_idx:q_idx + 3] in ("'''", '"""') else sval[q_idx]
+                body = sval[q_idx + len(quote):-len(quote)]
+                out_chars = []
+                i = 0
+                mod = False
+                while i < len(body):
+                    if body[i] == "\\" and i + 1 < len(body):
+                        nxt = body[i + 1]
+                        if nxt in bad_chars:
+                            out_chars.append("\\\\" + nxt)
+                            mod = True
+                        else:
+                            out_chars.append("\\" + nxt)
+                        i += 2
+                    else:
+                        out_chars.append(body[i])
+                        i += 1
+                if mod:
+                    changed = True
+                    tok = tokenize.TokenInfo(tok.type, prefix + quote + "".join(out_chars) + quote, tok.start, tok.end, tok.line)
+        new_tokens.append(tok)
+    if not changed:
+        return src
+    return tokenize.untokenize(new_tokens)
+
+
+def _harden_config_script_eof(src):
+    """AST-guided pexpect.EOF spin-loop hardener (preserves existing EOF handlers & scope)."""
+    if "pexpect" not in src:
+        return src
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        return src
+    has_time_module = any(
+        isinstance(n, ast.Import) and any((a.asname or a.name) == "time" for a in n.names)
+        for n in ast.walk(tree)
+    )
+    lines = src.splitlines(keepends=True)
+    # List of (insert_line_idx_0based, text) applied bottom-up so line numbers remain valid
+    edits = []
+
+    def _is_eof_handler(h):
+        if h.type is None:
+            return False
+        txt = ast.unparse(h.type)
+        return "EOF" in txt
+
+    def _is_timeout_handler(h):
+        if h.type is None:
+            return False
+        return "TIMEOUT" in ast.unparse(h.type)
+
+    def _visit_stmt_list(stmts, in_func):
+        for st in stmts:
+            if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                _visit_stmt_list(st.body, True)
+            elif isinstance(st, ast.ClassDef):
+                _visit_stmt_list(st.body, False)
+            elif isinstance(st, ast.While) and in_func:
+                if isinstance(st.test, ast.Compare) and any(
+                    isinstance(c, ast.UnaryOp) and isinstance(c.op, ast.USub) and isinstance(c.operand, ast.Constant) and c.operand.value == 1
+                    for c in ast.walk(st.test)
+                ):
+                    for body_st in st.body:
+                        if isinstance(body_st, ast.Try) and body_st.handlers:
+                            if any(_is_eof_handler(h) for h in body_st.handlers):
+                                continue
+                            # Pick bare except or TIMEOUT handler (never widen TIMEOUT to Exception)
+                            target_h = None
+                            for h in body_st.handlers:
+                                if h.type is None or _is_timeout_handler(h):
+                                    target_h = h
+                                    break
+                            if target_h is None or not target_h.body:
+                                continue
+                            h_ind = " " * target_h.col_offset
+                            b_ind = " " * (target_h.col_offset + 4)
+                            edits.append((target_h.lineno - 1, f"{h_ind}except pexpect.EOF:\n{b_ind}return False\n"))
+                            last_st = target_h.body[-1]
+                            if has_time_module and not isinstance(last_st, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
+                                ins_after = getattr(last_st, "end_lineno", last_st.lineno)
+                                if ins_after <= len(lines) and lines[ins_after - 1] and not lines[ins_after - 1].endswith("\n"):
+                                    edits.append((ins_after, f"\n{b_ind}time.sleep(0.2)\n"))
+                                else:
+                                    edits.append((ins_after, f"{b_ind}time.sleep(0.2)\n"))
+                            break
+                _visit_stmt_list(st.body, in_func)
+            else:
+                for child_attr in ("body", "orelse", "finalbody"):
+                    sub = getattr(st, child_attr, None)
+                    if isinstance(sub, list) and sub and isinstance(sub[0], ast.stmt):
+                        _visit_stmt_list(sub, in_func)
+
+    _visit_stmt_list(tree.body, False)
+    if not edits:
+        return src
+    for idx, text in sorted(edits, key=lambda item: item[0], reverse=True):
+        lines.insert(idx, text)
+    return "".join(lines)
 
 
 def _apply_host_app_hardening(dry_run=False, check_mode=False):
@@ -919,8 +1046,11 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
             sj_content = fp.read()
         need_rrsync = bool(re.search(r'(?m)^RRSYNC\s*=\s*"/usr/bin/rrsync"', sj_content))
         webd_re = re.compile(r'(?m)^([ \t]*)subprocess\.run\(\["systemctl", "restart", "pnetlab-webd"\]\)[ \t]*$')
+        azam_call_re = re.compile(
+            r'(?m)^([ \t]*)subprocess\.run\(\["/usr/local/sbin/pnet-azam-selfheal", "--force"\], check=False\)[ \t]*$'
+        )
         need_azam_sh = ("pnet-azam-selfheal" not in sj_content) and bool(webd_re.search(sj_content))
-        need_eve_sh = ("eve-pnet-selfheal" not in sj_content) and ("pnet-azam-selfheal" in sj_content or bool(webd_re.search(sj_content)))
+        need_eve_sh = ("eve-pnet-selfheal" not in sj_content) and (bool(azam_call_re.search(sj_content)) or need_azam_sh)
         if need_rrsync or need_azam_sh or need_eve_sh:
             if check_mode:
                 if need_rrsync:
@@ -968,8 +1098,9 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
                             new_sj,
                             count=1,
                         )
-                _atomic_write_text(sat_join, new_sj, 0o755)
-                log(f"Hardened {sat_join} (rrsync={need_rrsync}, azam_selfheal={need_azam_sh}, eve_selfheal={need_eve_sh}).", "APPLIED")
+                if new_sj != sj_content:
+                    _atomic_write_text(sat_join, new_sj, 0o755)
+                    log(f"Hardened {sat_join} (rrsync={need_rrsync}, azam_selfheal={need_azam_sh}, eve_selfheal={need_eve_sh}).", "APPLIED")
                 ok_count += 1
 
     # 10. Harden all /opt/unetlab/config_scripts/{config,wrconf}_*.py against 100% CPU pexpect.EOF spin loops
@@ -989,86 +1120,8 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
                 continue
             if "pexpect" not in src:
                 continue
-            lines = src.splitlines(keepends=True)
-            out_lines = []
-            idx = 0
-            changed_this = False
-            has_time_mod = bool(re.search(r"\btime\b", src))
-            while idx < len(lines):
-                line = lines[idx]
-                m_w = re.match(
-                    r"^([ \t]*)while[ \t]+([A-Za-z_]\w*)[ \t]*(?:==[ \t]*-1|in[ \t]*\([ \t]*-1[ \t]*,[^)]+\))[ \t]*:[ \t]*\r?\n?$",
-                    line,
-                )
-                if not m_w:
-                    out_lines.append(line)
-                    idx += 1
-                    continue
-                w_indent = len(m_w.group(1).expandtabs(4))
-                var_name = m_w.group(2)
-                j = idx + 1
-                block_text = []
-                exc_idx = None
-                assign_idx = None
-                exc_is_timeout = False
-                while j < len(lines):
-                    cur = lines[j]
-                    stripped = cur.strip()
-                    if stripped and not stripped.startswith("#"):
-                        cur_indent = len(cur[:len(cur) - len(cur.lstrip(" \t"))].expandtabs(4))
-                        if cur_indent <= w_indent:
-                            break
-                    m_exc = re.match(
-                        r"^([ \t]*)except(?:[ \t]+pexpect(?:\.exceptions)?\.TIMEOUT)?[ \t]*:[ \t]*(?:#.*)?\r?\n?$",
-                        cur,
-                    )
-                    if m_exc and j + 1 < len(lines):
-                        nxt = lines[j + 1]
-                        is_to = "TIMEOUT" in cur
-                        m_ass = re.match(rf"^([ \t]*){re.escape(var_name)}[ \t]*=[ \t]*-1[ \t]*(?:#.*)?\r?\n?$", nxt)
-                        if is_to or m_ass:
-                            exc_idx = j
-                            assign_idx = j + 1
-                            exc_is_timeout = is_to and not m_ass
-                            break
-                    block_text.append(cur)
-                    j += 1
-
-                if exc_idx is not None and "pexpect.EOF" not in "".join(block_text):
-                    m_obj = re.search(r"([A-Za-z_]\w*)\.(?:expect|send)", "".join(block_text))
-                    h_obj = m_obj.group(1) if m_obj else "handler"
-                    e_ind = re.match(r"^([ \t]*)", lines[exc_idx]).group(1)
-                    a_ind = re.match(r"^([ \t]*)", lines[assign_idx]).group(1)
-                    sleep_line = f"{a_ind}time.sleep(0.2)\n" if has_time_mod else ""
-                    if exc_is_timeout:
-                        repl_block = (
-                            f"{e_ind}except pexpect.EOF:\n"
-                            f"{a_ind}return False\n"
-                            f"{lines[exc_idx]}"
-                            f"{lines[assign_idx]}"
-                            f"{sleep_line}"
-                        )
-                    else:
-                        repl_block = (
-                            f"{e_ind}except pexpect.EOF:\n"
-                            f"{a_ind}return False\n"
-                            f"{e_ind}except Exception:\n"
-                            f"{a_ind}if not {h_obj}.isalive():\n"
-                            f"{a_ind}    return False\n"
-                            f"{a_ind}{var_name} = -1\n"
-                            f"{sleep_line}"
-                        )
-                    out_lines.append(line)
-                    out_lines.extend(block_text)
-                    out_lines.append(repl_block)
-                    idx = assign_idx + 1
-                    changed_this = True
-                else:
-                    out_lines.append(line)
-                    idx += 1
-
-            if changed_this:
-                new_src = "".join(out_lines)
+            new_src = _harden_config_script_eof(src)
+            if new_src != src:
                 try:
                     with warnings.catch_warnings():
                         warnings.simplefilter("ignore", SyntaxWarning)
@@ -1221,17 +1274,22 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
         "NVRAM_FILE=$(basename -- \"$1\")\n"
         "NVRAM_ID=$((10#${NVRAM_FILE#nvram_}))\n"
         "NODE_DIR=$(dirname -- \"$1\")\n"
-        "NODE_ID=$(basename -- \"$NODE_DIR\")\n"
-        "if [ \"$NODE_ID\" -ne \"$NVRAM_ID\" ] 2>/dev/null; then\n"
-        "    mv -f -- \"$1\" \"${NODE_DIR}/nvram_$(printf '%05d' \"$NODE_ID\")\"\n"
+        "NODE_ID=$((10#$(basename -- \"$NODE_DIR\")))\n"
+        "if printf '%s\\n' \"$1\" | grep -qE '^/opt/unetlab/tmp/[0-9]+/[0-9a-f-]{36}/[0-9]+/nvram_[0-9]{5}$'; then\n"
+        "    POD_DIR=$((10#$(basename -- \"$(dirname -- \"$(dirname -- \"$NODE_DIR\")\")\")))\n"
+        "    EXPECTED_ID=$(( (NODE_ID << 4) + POD_DIR ))\n"
+        "else\n"
+        "    EXPECTED_ID=\"$NODE_ID\"\n"
+        "fi\n"
+        "if [ \"$EXPECTED_ID\" -ne \"$NVRAM_ID\" ] 2>/dev/null; then\n"
+        "    mv -f -- \"$1\" \"${NODE_DIR}/nvram_$(printf '%05d' \"$EXPECTED_ID\")\"\n"
         "fi\n"
         "exit 0\n"
     )
     rec_iol_script = (
         "#!/bin/bash\n"
         "# Hardened by Azam/Patches (Bug 26): supports 8.4.x numeric session paths and legacy UUID paths.\n"
-        "LIST=$(find /opt/unetlab/tmp -name 'nvram_[0-9]*' 2>/dev/null)\n"
-        "for NVRAM in $LIST; do\n"
+        "while IFS= read -r -d '' NVRAM; do\n"
         "    [ -f \"$NVRAM\" ] || continue\n"
         "    NVRAM_FILE=$(basename -- \"$NVRAM\")\n"
         "    case \"$NVRAM_FILE\" in\n"
@@ -1239,12 +1297,12 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
         "        *) continue ;;\n"
         "    esac\n"
         "    NODE_DIR=$(dirname -- \"$NVRAM\")\n"
-        "    NODE_ID=$(basename -- \"$NODE_DIR\")\n"
+        "    NODE_ID=$((10#$(basename -- \"$NODE_DIR\")))\n"
         "    NVRAM_ID=$((10#${NVRAM_FILE#nvram_}))\n"
         "    if printf '%s\\n' \"$NVRAM\" | grep -qE '^/opt/unetlab/tmp/[0-9]+/[0-9]+/nvram_[0-9]{5}$'; then\n"
         "        NEW_ID=\"$NODE_ID\"\n"
         "    elif printf '%s\\n' \"$NVRAM\" | grep -qE '^/opt/unetlab/tmp/[0-9]+/[0-9a-f-]{36}/[0-9]+/nvram_[0-9]{5}$'; then\n"
-        "        POD_DIR=$(basename -- \"$(dirname -- \"$NODE_DIR\")\")\n"
+        "        POD_DIR=$((10#$(basename -- \"$(dirname -- \"$(dirname -- \"$NODE_DIR\")\")\")))\n"
         "        NEW_ID=$(( (NODE_ID << 4) + POD_DIR ))\n"
         "    else\n"
         "        continue\n"
@@ -1252,7 +1310,7 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
         "    if [ \"$NVRAM_ID\" -ne \"$NEW_ID\" ] 2>/dev/null; then\n"
         "        mv -f -- \"$NVRAM\" \"${NODE_DIR}/nvram_$(printf '%05d' \"$NEW_ID\")\"\n"
         "    fi\n"
-        "done\n"
+        "done < <(find /opt/unetlab/tmp -name 'nvram_[0-9]*' -print0 2>/dev/null)\n"
         "exit 0\n"
     )
     for iol_sp, iol_desired in (
@@ -1293,7 +1351,7 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
                 log(f"Would generate {iol_iourc} via {iol_keygen} (Dry Run).", "APPLIED")
                 ok_count += 1
             else:
-                res_k = subprocess.run([sys.executable, iol_keygen], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                res_k = subprocess.run([sys.executable, iol_keygen], cwd=os.path.dirname(iol_keygen), timeout=30, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                 if res_k.returncode == 0 and os.path.isfile(iol_iourc):
                     os.chmod(iol_iourc, 0o644)
                     log(f"Generated Cisco IOL license {iol_iourc} via CiscoIOUKeygen3.py.", "APPLIED")
@@ -1310,30 +1368,56 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
 def rollback(host_only=False):
     log("Rolling back files to .orig backups...", "INFO")
     count = 0
+    ok = True
     if not host_only:
-        for root, _, files in os.walk(ROOT_DIR):
-            low = root.lower()
-            parts = {p.lower() for p in os.path.normpath(root).split(os.sep)}
-            if "azam" in parts or "azam-patches" in low or "pnet-azam-patches" in low or "azam-docs" in low:
+        for root, dirs, files in os.walk(ROOT_DIR):
+            rel_parts = {p.lower() for p in os.path.relpath(root, ROOT_DIR).split(os.sep) if p != "."}
+            dirs[:] = [d for d in dirs if d.lower() not in ("azam", "azam-patches", "pnet-azam-patches", "azam-docs", ".git")]
+            if rel_parts & {"azam", "azam-patches", "pnet-azam-patches", "azam-docs"}:
                 continue
             for f in files:
                 if f.endswith(".orig"):
                     orig_path = os.path.join(root, f)
                     target_path = orig_path[:-5]
-                    shutil.copy2(orig_path, target_path)
+                    tmp_t = f"{target_path}.tmp.{os.getpid()}"
+                    shutil.copy2(orig_path, tmp_t)
+                    os.replace(tmp_t, target_path)
                     os.remove(orig_path)
                     log(f"Restored bundle file: {os.path.relpath(target_path, ROOT_DIR)}", "INFO")
                     count += 1
 
     if os.path.isdir("/opt/unetlab"):
+        host_origs = [
+            "/opt/ovf/ovfstartup.sh",
+            "/opt/unetlab/scripts/pnet-satellite-join",
+            "/opt/unetlab/scripts/fix_iol_nvram.sh",
+            "/opt/unetlab/scripts/recover_iol_nvram.sh",
+            "/opt/unetlab/config_scripts/prep_cat9kv.sh",
+            "/opt/unetlab/config_scripts/init_cat9kv.sh",
+            "/opt/unetlab/config_scripts/prep_cat9kvuadp.sh",
+            "/opt/unetlab/config_scripts/init_cat9kvuadp.sh",
+            "/opt/unetlab/config_scripts/prep_cat9kvq200.sh",
+            "/opt/unetlab/config_scripts/init_cat9kvq200.sh",
+        ]
+        for hp in host_origs:
+            orig_hp = hp + ".orig"
+            if os.path.isfile(orig_hp):
+                tmp_hp = f"{hp}.tmp.{os.getpid()}"
+                shutil.copy2(orig_hp, tmp_hp)
+                os.replace(tmp_hp, hp)
+                os.remove(orig_hp)
+                log(f"Restored host file: {hp}", "INFO")
+                count += 1
         for fname, _ in HOST_PATCH_SCRIPTS + BIN_PATCH_SCRIPTS + DOCKER_PATCH_SCRIPTS:
             sp = os.path.join(SCRIPT_DIR, "scripts", fname)
             if os.path.isfile(sp):
-                subprocess.run([sys.executable, sp, "--rollback"], check=False)
+                rc = subprocess.run([sys.executable, sp, "--rollback"], check=False).returncode
+                if rc != 0:
+                    ok = False
                 count += 1
 
-    log(f"Rollback complete ({count} target action(s)).", "INFO")
-    return True
+    log(f"Rollback complete ({count} target action(s), ok={ok}).", "INFO")
+    return ok
 
 
 def main():
@@ -1354,7 +1438,7 @@ def main():
         print("  MODE: Dry Run (No files will be modified)")
     print("=" * 65)
 
-    manifest = load_manifest()
+    manifest = {} if host_only else load_manifest()
     applied_count = 0
     failed_count = 0
 

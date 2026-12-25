@@ -56,17 +56,30 @@ _E1000_TO_VIRTIO_TEMPLATES = {"vtedge", "catvedge", "128t"}
 
 
 def _split_yaml_inline_comment(raw_val):
-    """Split value and trailing unquoted # comment cleanly."""
+    """Split value and trailing unquoted # comment cleanly (YAML single & double quote rules)."""
     in_quote = None
-    for i, ch in enumerate(raw_val):
-        if in_quote:
-            if ch == in_quote and (i == 0 or raw_val[i - 1] != "\\"):
+    i = 0
+    n = len(raw_val)
+    while i < n:
+        ch = raw_val[i]
+        if in_quote == "'":
+            if ch == "'":
+                if i + 1 < n and raw_val[i + 1] == "'":
+                    i += 2
+                    continue
+                in_quote = None
+        elif in_quote == '"':
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == '"':
                 in_quote = None
         else:
             if ch in ('"', "'"):
                 in_quote = ch
             elif ch == "#" and (i == 0 or raw_val[i - 1].isspace()):
                 return raw_val[:i].rstrip(), " " + raw_val[i:]
+        i += 1
     return raw_val.strip(), ""
 
 
@@ -180,19 +193,23 @@ def _rewrite_qemu_options(opts, tmpl_base, is_x86, full_text, is_graphical_keep=
             if i + 1 < len(tokens):
                 mval = tokens[i + 1]
                 if tmpl_lc in _HEADLESS_MIGRATE_TEMPLATES or tmpl_lc == "asav":
+                    mval = re.sub(r"(^|,|type=)pc-q35-[0-4]\.[0-9]+(?:\.[0-9]+)?(,|$)", r"\1q35\2", mval)
                     mval = re.sub(r"(^|,|type=)pc(?:-i440fx)?-[0-4]\.[0-9]+(?:\.[0-9]+)?(,|$)", r"\1pc\2", mval)
                 mval = re.sub(r"(^|,)svm=(?:on|off)(,|$)", r"\1\2", mval, flags=re.IGNORECASE)
                 mval = re.sub(r",,+", ",", mval).strip(",")
-                cleaned.extend([tok, mval])
+                if mval:
+                    cleaned.extend([tok, mval])
                 i += 2
                 continue
         if tok_lc.startswith("-machine=") or tok.startswith("-M="):
             flag, mval = tok.split("=", 1)
             if tmpl_lc in _HEADLESS_MIGRATE_TEMPLATES or tmpl_lc == "asav":
+                mval = re.sub(r"(^|,|type=)pc-q35-[0-4]\.[0-9]+(?:\.[0-9]+)?(,|$)", r"\1q35\2", mval)
                 mval = re.sub(r"(^|,|type=)pc(?:-i440fx)?-[0-4]\.[0-9]+(?:\.[0-9]+)?(,|$)", r"\1pc\2", mval)
             mval = re.sub(r"(^|,)svm=(?:on|off)(,|$)", r"\1\2", mval, flags=re.IGNORECASE)
             mval = re.sub(r",,+", ",", mval).strip(",")
-            cleaned.append(f"{flag}={mval}")
+            if mval:
+                cleaned.append(f"{flag}={mval}")
             i += 1
             continue
         if tmpl_lc in _HEADLESS_MIGRATE_TEMPLATES or tmpl_lc == "asav":
@@ -209,7 +226,7 @@ def _rewrite_qemu_options(opts, tmpl_base, is_x86, full_text, is_graphical_keep=
             i += 1
             continue
         if not skip_balloon and is_x86 and tok_lc == "-device" and re.match(r"^(?:driver=)?virtio-balloon(?:,.*)?$", nxt):
-            fixed_b = re.sub(r"^(driver=)?virtio-balloon\b", r"\1virtio-balloon-pci", tokens[i + 1])
+            fixed_b = re.sub(r"^(driver=)?virtio-balloon\b", r"\1virtio-balloon-pci", tokens[i + 1], flags=re.IGNORECASE)
             cleaned.extend([tok, fixed_b])
             i += 2
             continue
@@ -258,14 +275,19 @@ def _rewrite_qemu_options(opts, tmpl_base, is_x86, full_text, is_graphical_keep=
 
 
 def _ensure_scalar_key(content, key, val, before_key="qemu_options"):
-    """Insert or update a top-level YAML scalar key cleanly."""
-    pat = re.compile(rf"^({re.escape(key)}:[ \t]*)([^\n#]*?)([ \t]*(?:#.*)?)$", re.MULTILINE)
+    """Insert or update a top-level YAML scalar key cleanly (quote- & backslash-safe)."""
+    pat = re.compile(rf"^({re.escape(key)}:[ \t]*)([^\r\n]*)(\r?)$", re.MULTILINE)
     if pat.search(content):
-        return pat.sub(lambda m: f"{m.group(1)}{val}{m.group(3)}", content, count=1)
+        def _repl(m):
+            _old_v, comment = _split_yaml_inline_comment(m.group(2))
+            return f"{m.group(1)}{val}{comment}{m.group(3)}"
+        return pat.sub(_repl, content, count=1)
     anchor = re.compile(rf"^({re.escape(before_key)}:)", re.MULTILINE)
     if anchor.search(content):
-        return anchor.sub(f"{key}: {val}\n\\1", content, count=1)
-    return re.sub(r"(\n\.\.\.\s*)$", f"\n{key}: {val}\\1", content, count=1) if re.search(r"\n\.\.\.\s*$", content) else (content.rstrip("\n") + f"\n{key}: {val}\n")
+        return anchor.sub(lambda m: f"{key}: {val}\n{m.group(1)}", content, count=1)
+    if re.search(r"\n\.\.\.\s*$", content):
+        return re.sub(r"(\n\.\.\.\s*)$", lambda m: f"\n{key}: {val}{m.group(1)}", content, count=1)
+    return content.rstrip("\n") + f"\n{key}: {val}\n"
 
 
 def _set_ftd7_eth_names(content):
@@ -281,10 +303,10 @@ def _set_ftd7_eth_names(content):
         "- Gi0/4 (Data5)\n"
         "- Gi0/5 (Data6)\n"
     )
-    blk_re = re.compile(r"^eth_name:[ \t]*(?:\[[^\n]*\]|(?:\r?\n[ \t]*-[^\n]*)+)[ \t]*\r?\n?", re.MULTILINE)
+    blk_re = re.compile(r"^eth_name:[ \t]*(?:\[[\s\S]*?\]|(?:\r?\n[ \t]*-[^\n]*)+)[ \t]*\r?\n?", re.MULTILINE)
     if blk_re.search(content):
-        return blk_re.sub(desired_block, content, count=1)
-    return re.sub(r"^(eth_format:)", desired_block + r"\1", content, count=1, flags=re.MULTILINE)
+        return blk_re.sub(lambda _m: desired_block, content, count=1)
+    return re.sub(r"^(eth_format:)", lambda m: desired_block + m.group(1), content, count=1, flags=re.MULTILINE)
 
 
 def optimize_template_file(file_path):
@@ -412,9 +434,11 @@ def optimize_template_file(file_path):
         if m:
             prefix = m.group(1)
             raw_block = m.group(2)
-            # First strip legacy single-line mid-token injections and YAML block-scalar indicators (>-, |-)
+            # First strip legacy single-line mid-token injections, YAML block-scalar indicators (>-, |-),
+            # and full-line indented comments so unfolding never comments out subsequent CLI flags.
             healed_block = _LEGACY_MIDLINE_INJ_RE.sub("", raw_block)
             healed_block = re.sub(r"^[>|][-+]?(?:[ \t]*#[^\n]*)?[ \t]*\r?\n", "", healed_block)
+            healed_block = re.sub(r"(?m)^[ \t]+#[^\r\n]*\r?\n?", "", healed_block)
             unfolded = re.sub(r"[ \t]*\r?\n[ \t]+", " ", healed_block).strip()
             val_part, comment_part = _split_yaml_inline_comment(unfolded)
 

@@ -136,7 +136,8 @@ def _locate_store_open_setmax_imm(data):
         if nop and data[mov_end:call_off] != nop:
             continue
         op = data[mov_end - 5]
-        if 0xB8 <= op <= 0xBF:
+        # In Go x86-64 register ABI, SetMaxOpenConns(n) passes n in EBX (opcode 0xBB).
+        if op == 0xBB:
             imm = struct.unpack_from("<I", data, mov_end - 4)[0]
             return mov_end - 4, imm
     return None, None
@@ -221,6 +222,16 @@ def rollback(binary_path=TARGET_BINARY):
     if not os.path.exists(binary_path):
         log(f"Binary not found: {binary_path}", "WARN")
         return False
+    backup_bin = _backup_path_for(binary_path)
+    if os.path.exists(backup_bin):
+        temp_path = f"{binary_path}.tmp_rollback.{os.getpid()}"
+        shutil.copy2(backup_bin, temp_path)
+        os.chmod(temp_path, 0o755)
+        os.replace(temp_path, binary_path)
+        log(f"Restored original binary from {backup_bin}", "BACKUP")
+        if os.path.abspath(binary_path) == TARGET_BINARY:
+            restart_webd()
+        return True
     with open(binary_path, "rb") as f:
         data = bytearray(f.read())
     imm_off, imm_val = _locate_store_open_setmax_imm(data)
@@ -232,16 +243,6 @@ def rollback(binary_path=TARGET_BINARY):
         os.chmod(temp_path, 0o755)
         os.replace(temp_path, binary_path)
         log(f"Reverted store.Open SetMaxOpenConns(1 -> 8) in {binary_path}", "BACKUP")
-        if os.path.abspath(binary_path) == TARGET_BINARY:
-            restart_webd()
-        return True
-    backup_bin = _backup_path_for(binary_path)
-    if os.path.exists(backup_bin):
-        temp_path = f"{binary_path}.tmp_rollback.{os.getpid()}"
-        shutil.copy2(backup_bin, temp_path)
-        os.chmod(temp_path, 0o755)
-        os.replace(temp_path, binary_path)
-        log(f"Restored original binary from {backup_bin}", "BACKUP")
         if os.path.abspath(binary_path) == TARGET_BINARY:
             restart_webd()
         return True
@@ -269,7 +270,7 @@ def main():
 
     target = TARGET_BINARY
     for arg in sys.argv[1:]:
-        if not arg.startswith("-") and os.path.isfile(arg):
+        if not arg.startswith("-"):
             target = arg
             break
 

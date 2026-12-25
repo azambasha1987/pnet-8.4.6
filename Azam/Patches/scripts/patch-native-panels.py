@@ -217,7 +217,7 @@ def patch_captures_ui(root="/", dry_run=False, check_mode=False):
 
     src = open(cap_js, "r", encoding="utf-8", errors="replace").read()
     all_ok = True
-    v2_snip = """
+    v2_snip = r"""
   /* AZAM-PATCH:CAPTURES-ENH-V2 */
   (function () {
     var dlBtn = Array.from(document.querySelectorAll('#capctrl button')).find(function (b) { return /Download PCAP/i.test(b.textContent || ''); });
@@ -225,7 +225,33 @@ def patch_captures_ui(root="/", dry_run=False, check_mode=False):
     dlBtn.dataset.capV2 = '1';
     var retryTimer = null;
     dlBtn.addEventListener('click', function () {
+      var activeTab = tabsEl.querySelector('.cap-tab.active');
+      var activeKey = null;
+      caps.forEach(function (c, k) { if (c.tab === activeTab) activeKey = k; });
+      var c = activeKey ? caps.get(activeKey) : null;
+      var p = c ? panes.get(c.url) : null;
+      var ifr = p && p.pane ? p.pane.querySelector('iframe') : null;
+      var href = '';
+      try {
+        var inner = ifr && ifr.contentDocument ? ifr.contentDocument.querySelector('iframe[src*="/console/http/"]') : null;
+        if (inner && inner.src) {
+          var u = new URL(inner.src, location.origin);
+          u.pathname = u.pathname.replace(/[^/]*$/, '') + 'download.pcap';
+          u.search = '';
+          href = u.toString();
+        }
+      } catch (e) {}
+      if (href) {
+        if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
+        var a = document.createElement('a');
+        a.href = href;
+        a.download = (c.desc && c.desc.name ? c.desc.name.replace(/[^\w.-]+/g, '_') : activeKey) + '.pcap';
+        document.body.appendChild(a); a.click(); a.remove();
+        dlBtn.textContent = 'Download PCAP';
+        return;
+      }
       if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
+      dlBtn.textContent = 'Starting...';
       var attempts = 0;
       retryTimer = setInterval(function () {
         attempts++;
@@ -234,23 +260,23 @@ def patch_captures_ui(root="/", dry_run=False, check_mode=False):
           if (/Starting/i.test(dlBtn.textContent || '')) dlBtn.textContent = 'Download PCAP';
           return;
         }
-        var activeTab = tabsEl.querySelector('.cap-tab.active');
-        var activeKey = null;
-        caps.forEach(function (c, k) { if (c.tab === activeTab) activeKey = k; });
-        var c = activeKey ? caps.get(activeKey) : null;
-        var p = c ? panes.get(c.url) : null;
-        var ifr = p && p.pane ? p.pane.querySelector('iframe') : null;
+        var t2 = tabsEl.querySelector('.cap-tab.active');
+        var k2 = null;
+        caps.forEach(function (cc, kk) { if (cc.tab === t2) k2 = kk; });
+        var c2 = k2 ? caps.get(k2) : null;
+        var p2 = c2 ? panes.get(c2.url) : null;
+        var ifr2 = p2 && p2.pane ? p2.pane.querySelector('iframe') : null;
         try {
-          var inner = ifr && ifr.contentDocument ? ifr.contentDocument.querySelector('iframe[src*="/console/http/"]') : null;
-          if (inner && inner.src) {
+          var in2 = ifr2 && ifr2.contentDocument ? ifr2.contentDocument.querySelector('iframe[src*="/console/http/"]') : null;
+          if (in2 && in2.src) {
             clearInterval(retryTimer); retryTimer = null;
-            var u = new URL(inner.src, location.origin);
-            u.pathname = u.pathname.replace(/[^/]*$/, '') + 'download.pcap';
-            u.search = '';
-            var a = document.createElement('a');
-            a.href = u.toString();
-            a.download = (c.desc && c.desc.name ? c.desc.name.replace(/[^\\w.-]+/g, '_') : activeKey) + '.pcap';
-            document.body.appendChild(a); a.click(); a.remove();
+            var u2 = new URL(in2.src, location.origin);
+            u2.pathname = u2.pathname.replace(/[^/]*$/, '') + 'download.pcap';
+            u2.search = '';
+            var a2 = document.createElement('a');
+            a2.href = u2.toString();
+            a2.download = (c2.desc && c2.desc.name ? c2.desc.name.replace(/[^\w.-]+/g, '_') : k2) + '.pcap';
+            document.body.appendChild(a2); a2.click(); a2.remove();
             dlBtn.textContent = 'Download PCAP';
           }
         } catch (e) {}
@@ -300,35 +326,6 @@ def patch_captures_ui(root="/", dry_run=False, check_mode=False):
   new MutationObserver(syncCtrl).observe(tabsEl, {{ childList: true }});
   syncCtrl();
 
-  dlBtn.addEventListener('click', function () {{
-    var activeTab = tabsEl.querySelector('.cap-tab.active');
-    var activeKey = null;
-    caps.forEach(function (c, k) {{ if (c.tab === activeTab) activeKey = k; }});
-    var c = activeKey ? caps.get(activeKey) : null;
-    var p = c ? panes.get(c.url) : null;
-    var ifr = p && p.pane ? p.pane.querySelector('iframe') : null;
-    var href = '';
-    try {{
-      var inner = ifr && ifr.contentDocument ? ifr.contentDocument.querySelector('iframe[src*="/console/http/"]') : null;
-      if (inner && inner.src) {{
-        var u = new URL(inner.src, location.origin);
-        u.pathname = u.pathname.replace(/[^/]*$/, '') + 'download.pcap';
-        u.search = '';
-        href = u.toString();
-      }}
-    }} catch (e) {{}}
-    if (href) {{
-      var a = document.createElement('a');
-      a.href = href;
-      a.download = (c.desc && c.desc.name ? c.desc.name.replace(/[^\\w.-]+/g, '_') : activeKey) + '.pcap';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-    }} else {{
-      dlBtn.textContent = 'Starting...';
-    }}
-  }});
-
   stopAllBtn.addEventListener('click', function () {{
     Array.from(caps.keys()).forEach(function (k) {{ remove(k, false); }});
   }});
@@ -338,11 +335,16 @@ def patch_captures_ui(root="/", dry_run=False, check_mode=False):
             _atomic_write_text(cap_js, src.replace(anchor, enh_snippet + anchor, 1))
             log("Patched captures-init.js with Download PCAP, Stop All & active count.", "APPLIED")
     elif CAP_V2_MARKER not in src:
+        anchor = "  if (q.get('node')) {"
+        if anchor not in src:
+            log("captures-init.js: CAPTURES-ENH-V2 anchor not found.", "WARN")
+            return False
         if check_mode:
             log("captures-init.js missing CAPTURES-ENH-V2 auto-retry upgrade (--check failed).", "WARN")
             all_ok = False
-        elif not dry_run:
-            anchor = "  if (q.get('node')) {"
+        elif dry_run:
+            log("Would patch captures-init.js with Download PCAP V2 boot-retry handler.", "INFO")
+        else:
             _backup(cap_js)
             _atomic_write_text(cap_js, src.replace(anchor, v2_snip + "\n" + anchor, 1))
             log("Patched captures-init.js with Download PCAP V2 boot-retry handler.", "APPLIED")
@@ -395,6 +397,9 @@ def main():
     root = "/"
     if "--root" in args:
         idx = args.index("--root")
+        if idx + 1 >= len(args):
+            print("Error: --root requires a path argument", file=sys.stderr)
+            sys.exit(2)
         root = args[idx + 1]
     check_mode = "--check" in args
     dry_run = "--dry-run" in args

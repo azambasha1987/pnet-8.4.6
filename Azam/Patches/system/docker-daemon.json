@@ -1,7 +1,4 @@
 {
-  "hosts": [
-    "unix:///var/run/docker.sock"
-  ],
   "live-restore": true,
   "storage-driver": "overlay2",
   "log-driver": "local",

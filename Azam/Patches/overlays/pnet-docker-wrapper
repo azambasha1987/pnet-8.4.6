@@ -1,12 +1,12 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # pnet-docker-wrapper — PNetLab Docker CLI wrapper for Bug 18 (/node_shell.sh chmod root fix)
 # Diverted cleanly over /usr/bin/docker -> /usr/bin/docker.real by apply-optimizations.sh.
 # Marker checked by apply-optimizations.sh and test-suite.py: _PNET_DOCKER_WRAPPED=1
 
-set -eu
+set -euo pipefail
 
-SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-SELF_NAME=$(basename -- "$0")
+SELF_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+SELF_NAME="$(basename -- "$0")"
 
 if [ "${_PNET_DOCKER_WRAPPED:-0}" = "1" ]; then
     REAL_DOCKER="${SELF_DIR}/${SELF_NAME}.real"
@@ -24,13 +24,13 @@ if [ ! -x "$REAL_DOCKER" ]; then
     exit 127
 fi
 
-# Find subcommand (skip global flags such as -H=..., -H <uri>, --context <name>)
+ARGS=("$@")
+TOTAL=${#ARGS[@]}
 SUBCMD=""
-SUBCMD_IDX=0
+SUBCMD_IDX=-1
 EXPECT_VAL=0
-IDX=0
-for ARG in "$@"; do
-    IDX=$((IDX + 1))
+for ((i=0; i<TOTAL; i++)); do
+    ARG="${ARGS[i]}"
     if [ "$EXPECT_VAL" -eq 1 ]; then
         EXPECT_VAL=0
         continue
@@ -45,58 +45,38 @@ for ARG in "$@"; do
             ;;
         *)
             SUBCMD="$ARG"
-            SUBCMD_IDX=$IDX
+            SUBCMD_IDX=$i
             break
             ;;
     esac
 done
 
 # Fast zero-fork passthrough for everything except `docker exec`
-if [ "$SUBCMD" != "exec" ]; then
+if [ "$SUBCMD" != "exec" ] || [ "$SUBCMD_IDX" -lt 0 ]; then
     exec "$REAL_DOCKER" "$@"
 fi
 
-# Inspect arguments following `exec`: only act when running chmod on /node_shell.sh
+GLOBAL_ARGS=("${ARGS[@]:0:SUBCMD_IDX}")
+
+# Inspect arguments following `exec`: inject `-u 0` when running chmod on /node_shell.sh
 # without an explicit -u / --user override.
 HAS_USER=0
 HAS_CHMOD=0
 HAS_NODESHELL=0
-POST_IDX=0
-for ARG in "$@"; do
-    POST_IDX=$((POST_IDX + 1))
-    [ "$POST_IDX" -le "$SUBCMD_IDX" ] && continue
+for ((i=SUBCMD_IDX+1; i<TOTAL; i++)); do
+    ARG="${ARGS[i]}"
     case "$ARG" in
-        -u|--user|-u=*|--user=*)
-            HAS_USER=1
-            ;;
-        *chmod*)
-            HAS_CHMOD=1
-            ;;
+        -u|--user|-u=*|--user=*) HAS_USER=1 ;;
+        *chmod*) HAS_CHMOD=1 ;;
     esac
     case "$ARG" in
-        */node_shell.sh*|*node_shell.sh*)
-            HAS_NODESHELL=1
-            ;;
+        */node_shell.sh*|*node_shell.sh*) HAS_NODESHELL=1 ;;
     esac
 done
 
 if [ "$HAS_USER" -eq 0 ] && [ "$HAS_CHMOD" -eq 1 ] && [ "$HAS_NODESHELL" -eq 1 ]; then
-    # Rebuild argv inserting `-u 0` immediately after `exec` without using arrays (POSIX sh)
-    set -- "$REAL_DOCKER" "$@"
-    TARGET_POS=$((SUBCMD_IDX + 1))
-    TOTAL=$#
-    I=1
-    while [ "$I" -le "$TOTAL" ]; do
-        CUR="$1"
-        shift
-        if [ "$I" -eq "$TARGET_POS" ]; then
-            set -- "$@" "$CUR" "-u" "0"
-        else
-            set -- "$@" "$CUR"
-        fi
-        I=$((I + 1))
-    done
-    exec "$@"
+    NEW_ARGS=("${ARGS[@]:0:SUBCMD_IDX+1}" "-u" "0" "${ARGS[@]:SUBCMD_IDX+1}")
+    exec "$REAL_DOCKER" "${NEW_ARGS[@]}"
 fi
 
 # Non-interactive minimal-container `ip` fallback (Bug 19):
@@ -110,58 +90,47 @@ fi
 
 if [ "$RC" -eq 127 ] || [ "$RC" -eq 126 ]; then
     CID=""
-    CMD_TAIL=""
+    CMD_START=-1
     EXPECT_EXEC_VAL=0
-    POST_IDX=0
     IS_INTERACTIVE=0
-    for ARG in "$@"; do
-        POST_IDX=$((POST_IDX + 1))
-        [ "$POST_IDX" -le "$SUBCMD_IDX" ] && continue
+    IS_DETACHED=0
+    for ((i=SUBCMD_IDX+1; i<TOTAL; i++)); do
+        ARG="${ARGS[i]}"
         if [ "$EXPECT_EXEC_VAL" -eq 1 ]; then
             EXPECT_EXEC_VAL=0
             continue
         fi
-        if [ -z "$CID" ]; then
-            case "$ARG" in
-                -i|--interactive|-it|-ti) IS_INTERACTIVE=1 ;;
-                -t|--tty) ;;
-                -u|--user|-w|--workdir|-e|--env|--env-file) EXPECT_EXEC_VAL=1 ;;
-                -*) ;;
-                *) CID="$ARG" ;;
-            esac
-            continue
-        fi
-        if [ -z "$CMD_TAIL" ]; then
-            CMD_TAIL="$ARG"
-        else
-            CMD_TAIL="$CMD_TAIL $ARG"
-        fi
-    done
-
-    if [ "$IS_INTERACTIVE" -eq 0 ] && [ -n "$CID" ]; then
-        case "$CMD_TAIL" in
-            ip\ *|/sbin/ip\ *|/usr/sbin/ip\ *|*ip\ link\ *|*ip\ addr\ *|*ip\ route\ *)
-                CPID=$("$REAL_DOCKER" inspect -f '{{.State.Pid}}' "$CID" 2>/dev/null || echo "")
-                if [ -n "$CPID" ] && [ "$CPID" -gt 1 ] 2>/dev/null && command -v nsenter >/dev/null 2>&1; then
-                    set -- "$@"
-                    # Shift past CID to execute exact command args inside network namespace
-                    TOTAL=$#
-                    I=1
-                    SEEN_CID=0
-                    while [ "$I" -le "$TOTAL" ]; do
-                        CUR="$1"
-                        shift
-                        if [ "$SEEN_CID" -eq 1 ]; then
-                            set -- "$@" "$CUR"
-                        elif [ "$I" -gt "$SUBCMD_IDX" ] && [ "$CUR" = "$CID" ]; then
-                            SEEN_CID=1
-                        fi
-                        I=$((I + 1))
-                    done
-                    exec nsenter -t "$CPID" -n "$@"
-                fi
+        case "$ARG" in
+            -i|--interactive|-it|-ti) IS_INTERACTIVE=1 ;;
+            -d|--detach) IS_DETACHED=1 ;;
+            -t|--tty) ;;
+            -u|--user|-w|--workdir|-e|--env|--env-file|--detach-keys) EXPECT_EXEC_VAL=1 ;;
+            -*) ;;
+            *)
+                CID="$ARG"
+                CMD_START=$((i + 1))
+                break
                 ;;
         esac
+    done
+
+    if [ "$IS_INTERACTIVE" -eq 0 ] && [ "$IS_DETACHED" -eq 0 ] && [ -n "$CID" ] && [ "$CMD_START" -lt "$TOTAL" ]; then
+        EXEC_ARGS=("${ARGS[@]:CMD_START}")
+        EXEC_BIN="$(basename -- "${EXEC_ARGS[0]}" 2>/dev/null || echo "${EXEC_ARGS[0]}")"
+        _IS_IP_CMD=0
+        if [ "$EXEC_BIN" = "ip" ]; then
+            _IS_IP_CMD=1
+        elif { [ "$EXEC_BIN" = "sh" ] || [ "$EXEC_BIN" = "bash" ]; } && [ "${#EXEC_ARGS[@]}" -ge 3 ] && [ "${EXEC_ARGS[1]}" = "-c" ]; then
+            case "${EXEC_ARGS[2]}" in
+                ip|ip\ *|/sbin/ip|/sbin/ip\ *|/usr/sbin/ip|/usr/sbin/ip\ *) _IS_IP_CMD=1 ;;
+            esac
+        fi
+        if [ "$_IS_IP_CMD" -eq 1 ]; then
+            CPID="$("$REAL_DOCKER" "${GLOBAL_ARGS[@]}" inspect -f '{{.State.Pid}}' "$CID" 2>/dev/null || echo "")"
+            if [ -n "$CPID" ] && [ "$CPID" -gt 1 ] 2>/dev/null && command -v nsenter >/dev/null 2>&1; then
+                exec nsenter -t "$CPID" -n "${EXEC_ARGS[@]}"
+            fi
+        fi
     fi
 fi
 

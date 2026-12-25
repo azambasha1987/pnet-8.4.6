@@ -226,6 +226,8 @@ def main():
     last_shared_check = time.time()
     last_shared_pages = read_pages_sharing()
     plateau_streak = 0
+    burst_start_mono = time.monotonic()
+    last_shared_mono = burst_start_mono
     print(
         f"pnet-ksm-burst: started (burst={BURST_PAGES}/{BURST_SLEEP_MS}ms, "
         f"quiet={BURST_QUIET_SEC}s, heavy_mode={heavy_mode}, base={base_pages}/{base_sleep}ms)",
@@ -235,26 +237,28 @@ def main():
     try:
         while not _STOP:
             cur_mtime = get_trigger_mtime()
+            now_mono = time.monotonic()
             if cur_mtime > last_mtime:
                 last_mtime = cur_mtime
+                burst_start_mono = now_mono
+                last_shared_mono = now_mono
                 plateau_streak = 0
                 if not heavy_mode:
                     heavy_mode = has_slow_heavy_appliance()
 
-            now = time.time()
-            elapsed = now - last_mtime
+            elapsed = now_mono - burst_start_mono
             if not heavy_mode and has_slow_heavy_appliance():
                 heavy_mode = True
 
             if heavy_mode:
-                if (now - last_shared_check) >= HEAVY_CONVERGE_WINDOW_SEC:
+                if (now_mono - last_shared_mono) >= HEAVY_CONVERGE_WINDOW_SEC:
                     cur_shared = read_pages_sharing()
                     if (cur_shared - last_shared_pages) < HEAVY_CONVERGE_MIN_DELTA_PAGES:
                         plateau_streak += 1
                     else:
                         plateau_streak = 0
                     last_shared_pages = cur_shared
-                    last_shared_check = now
+                    last_shared_mono = now_mono
 
                 should_stop = elapsed >= HEAVY_MAX_BURST_SEC or (
                     elapsed >= HEAVY_MIN_BURST_SEC and plateau_streak >= 2

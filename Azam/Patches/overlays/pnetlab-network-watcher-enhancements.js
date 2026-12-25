@@ -45,7 +45,7 @@
       '  width: 416px !important;',
       '  max-width: calc(100vw - 96px) !important;',
       '  max-height: calc(100vh - 84px) !important;',
-      '  z-index: 950 !important;',
+      '  z-index: 100065 !important;',
       '}',
       '.pnq-nw-panel:not([data-pnq-dragged="1"]):not(.pnq-nw-docked) {',
       '  top: 68px !important;',
@@ -154,10 +154,27 @@
     if (!rowEl || !advEl) return true;
     var errMsg = '';
     var ips = advEl.querySelectorAll('.pnq-nw-ip');
-    var reIp = /^([0-9a-fA-F:.]+)(\/\d{1,3})?$/;
+    var isValidIpOrCidr = function (raw) {
+      var parts = raw.split('/');
+      if (parts.length > 2) return false;
+      var addr = parts[0];
+      var pfx = parts.length === 2 ? parts[1] : null;
+      if (addr.indexOf(':') >= 0) {
+        if (!/^[0-9a-fA-F:]+$/.test(addr) || addr.indexOf(':::') >= 0 || !/[0-9a-fA-F]/.test(addr)) return false;
+        if (pfx !== null && (!/^\d{1,3}$/.test(pfx) || Number(pfx) > 128)) return false;
+        return true;
+      }
+      var octs = addr.split('.');
+      if (octs.length !== 4) return false;
+      for (var k = 0; k < 4; k++) {
+        if (!/^\d{1,3}$/.test(octs[k]) || Number(octs[k]) > 255) return false;
+      }
+      if (pfx !== null && (!/^\d{1,2}$/.test(pfx) || Number(pfx) > 32)) return false;
+      return true;
+    };
     for (var i = 0; i < ips.length; i++) {
       var v = (ips[i].value || '').trim();
-      if (v && (!reIp.test(v) || (v.indexOf('.') >= 0 && v.split('.').length !== 4))) {
+      if (v && !isValidIpOrCidr(v)) {
         errMsg = 'Invalid IP/CIDR: ' + v;
         break;
       }
@@ -222,6 +239,7 @@
       }
 
       // #5 Per-filter mute Eye button
+      row.setAttribute('data-pnq-fid', String(idx));
       if (!row.querySelector('.pnq-nw-eye')) {
         var eye = document.createElement('button');
         eye.type = 'button';
@@ -232,8 +250,13 @@
         if (del) row.insertBefore(eye, del);
         else row.appendChild(eye);
 
+        var getRowIdx = function () {
+          var allRows = Array.from(panel.querySelectorAll('.pnq-nw-row'));
+          return allRows.indexOf(row);
+        };
         var syncEye = function () {
-          var muted = mutedFilterIds.has(idx);
+          var rIdx = getRowIdx();
+          var muted = rIdx >= 0 && mutedFilterIds.has(rIdx);
           eye.classList.toggle('is-muted', muted);
           row.classList.toggle('pnq-nw-row-muted', muted);
           updateMuteCss();
@@ -241,8 +264,10 @@
         };
         eye.onclick = function (ev) {
           ev.stopPropagation();
-          if (mutedFilterIds.has(idx)) mutedFilterIds.delete(idx);
-          else mutedFilterIds.add(idx);
+          var rIdx = getRowIdx();
+          if (rIdx < 0) return;
+          if (mutedFilterIds.has(rIdx)) mutedFilterIds.delete(rIdx);
+          else mutedFilterIds.add(rIdx);
           syncEye();
         };
         syncEye();
@@ -360,7 +385,10 @@
       var tapDrop = (snap.drops && snap.drops[tapName]) || 0;
       var isCapped = Boolean(snap.capped && snap.capped[tapName]);
 
-      Object.keys(perFid).forEach(function (fid, fIdx) {
+      var snapFids = Array.isArray(snap.filters) ? snap.filters : [];
+      Object.keys(perFid).forEach(function (fid, sparseIdx) {
+        var fPos = snapFids.length ? snapFids.indexOf(fid) : sparseIdx;
+        var fIdx = fPos >= 0 ? fPos : sparseIdx;
         var dirObj = perFid[fid] || {};
         var o = dirObj.out || {};
         var i = dirObj.in || {};
@@ -454,9 +482,15 @@
       return;
     }
 
+    var escHtml = function (s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : '&#39;';
+      });
+    };
     box.innerHTML = '';
     items.slice(0, 24).forEach(function (rec) {
-      var col = rowColors[rec.fIdx] || '#38bdf8';
+      var rawCol = String(rowColors[rec.fIdx] || '#38bdf8');
+      var col = /^#[0-9a-fA-F]{3,8}$/.test(rawCol) ? rawCol : '#38bdf8';
       var srcStr = ((rec.link.src && rec.link.src.name) || rec.tap) + (rec.link.src && rec.link.src.iface ? ' ' + rec.link.src.iface : '');
       var dstStr = ((rec.link.dst && rec.link.dst.name) || 'Net') + (rec.link.dst && rec.link.dst.iface ? ' ' + rec.link.dst.iface : '');
       var ageSec = rec.lastTs > 0 ? Math.max(0, Math.round((Date.now() / 1000) - rec.lastTs)) + 's' : '-';
@@ -464,26 +498,26 @@
       row.className = 'pnq-nw-flow-item';
 
       var badges = [];
-      if (rec.oneWay) badges.push('<span class="pnq-nw-pill warn">1-WAY ' + rec.oneWayDir + '</span>');
-      if (rec.alarm) badges.push('<span class="pnq-nw-pill alarm">' + rec.alarm + '</span>');
-      if (rec.vlan) badges.push('<span class="pnq-nw-pill info">VLAN ' + rec.vlan + '</span>');
-      if (rec.dscp) badges.push('<span class="pnq-nw-pill info">DSCP ' + rec.dscp + '</span>');
-      if (rec.drops > 0) badges.push('<span class="pnq-nw-pill alarm">DROP +' + rec.drops + '</span>');
+      if (rec.oneWay) badges.push('<span class="pnq-nw-pill warn">1-WAY ' + escHtml(rec.oneWayDir) + '</span>');
+      if (rec.alarm) badges.push('<span class="pnq-nw-pill alarm">' + escHtml(rec.alarm) + '</span>');
+      if (rec.vlan) badges.push('<span class="pnq-nw-pill info">VLAN ' + escHtml(rec.vlan) + '</span>');
+      if (rec.dscp) badges.push('<span class="pnq-nw-pill info">DSCP ' + escHtml(rec.dscp) + '</span>');
+      if (rec.drops > 0) badges.push('<span class="pnq-nw-pill alarm">DROP +' + escHtml(rec.drops) + '</span>');
       if (rec.capped) badges.push('<span class="pnq-nw-pill warn">Flood capped</span>');
 
       row.innerHTML =
         '<div class="pnq-nw-flow-top">' +
           '<span class="pnq-nw-flow-dot" style="background:' + col + '"></span>' +
-          '<span class="pnq-nw-flow-name">' + srcStr + ' ↔ ' + dstStr + '</span>' +
+          '<span class="pnq-nw-flow-name">' + escHtml(srcStr) + ' ↔ ' + escHtml(dstStr) + '</span>' +
           sparklineSvg(rec.hist, col) +
-          '<span class="pnq-nw-flow-rate">' + formatRate(rec) + '</span>' +
+          '<span class="pnq-nw-flow-rate">' + escHtml(formatRate(rec)) + '</span>' +
         '</div>' +
         '<div class="pnq-nw-flow-meta">' +
-          '<span>' + rec.total + ' pkts · peak ' + (flowUnit === 'kbps' ? rec.peakKbps.toFixed(1) + 'K' : rec.peakPps.toFixed(1)) + ' · ' + ageSec + '</span>' +
+          '<span>' + escHtml(rec.total) + ' pkts · peak ' + escHtml(flowUnit === 'kbps' ? rec.peakKbps.toFixed(1) + 'K' : rec.peakPps.toFixed(1)) + ' · ' + escHtml(ageSec) + '</span>' +
           badges.join('') +
           '<button type="button" class="pnq-nw-mbtn pnq-nw-inspect-btn" style="margin-left:auto" title="Open in Protocol Inspector">Inspect</button>' +
         '</div>' +
-        (rec.last ? '<div class="pnq-nw-sample-ln">' + rec.last.replace(/</g, '&lt;') + '</div>' : '');
+        (rec.last ? '<div class="pnq-nw-sample-ln">' + escHtml(rec.last) + '</div>' : '');
 
       row.onclick = function (ev) {
         if (ev.target && ev.target.closest && ev.target.closest('.pnq-nw-inspect-btn')) return;
@@ -751,7 +785,10 @@
                 if (mutedFilterIds.has(fPos >= 0 ? fPos : idx)) delete taps[t][fid];
               });
             });
-            return new Response(JSON.stringify(j), { status: resp.status, statusText: resp.statusText, headers: resp.headers });
+            var newHdrs = new Headers(resp.headers);
+            newHdrs.delete('content-length');
+            newHdrs.delete('content-encoding');
+            return new Response(JSON.stringify(j), { status: resp.status, statusText: resp.statusText, headers: newHdrs });
           }
           return resp;
         }).catch(function () { return resp; });

@@ -342,10 +342,12 @@ def apply_patch(binary_path=TARGET_BINARY, dry_run=False):
     if is_live:
         log("Stopping pnetlab-webd service...", "INFO")
         _stop_start_webd("stop")
-    os.replace(temp_path, binary_path)
-    if is_live:
-        log("Restarting pnetlab-webd service...", "INFO")
-        _stop_start_webd("start")
+    try:
+        os.replace(temp_path, binary_path)
+    finally:
+        if is_live:
+            log("Restarting pnetlab-webd service...", "INFO")
+            _stop_start_webd("start")
 
     log(f"Successfully applied {len(sites)} export capacity patch(es) to {binary_path}", "APPLIED")
     return True
@@ -387,8 +389,11 @@ def clean_stale_files(labs_dir=LABS_DIR):
                 pass
 
     cleaned_origs = 0
+    now_clean = time.time()
     for f in orig_files:
         try:
+            if (now_clean - os.stat(f).st_mtime) < 3600:
+                continue
             os.remove(f)
             cleaned_origs += 1
         except Exception:
@@ -429,7 +434,7 @@ def main():
 
     target = TARGET_BINARY
     for arg in sys.argv[1:]:
-        if not arg.startswith("-") and os.path.isfile(arg):
+        if not arg.startswith("-"):
             target = arg
             break
 

@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -70,15 +72,40 @@ func (r *tlsReloader) getCertificate(_ *tls.ClientHelloInfo) (*tls.Certificate, 
 }
 
 type server struct {
-	auth     *auth.Client
-	logMap   *logicalmap.Store
-	firstMAC *firstmac.Store
-	bpfMgr   *bpfwatch.Manager
-	linkMgr  *linkprobe.Manager
-	docker   *dockerext.Client
-	proxy    *proxy.Handler
-	uiDir    string
-	extctl   string
+	auth         *auth.Client
+	logMap       *logicalmap.Store
+	firstMAC     *firstmac.Store
+	bpfMgr       *bpfwatch.Manager
+	linkMgr      *linkprobe.Manager
+	docker       *dockerext.Client
+	proxy        *proxy.Handler
+	uiDir        string
+	extctl       string
+	upstreamBase string
+}
+
+type statusCaptureWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusCaptureWriter) WriteHeader(code int) {
+	s.status = code
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusCaptureWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hj, ok := s.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, errors.New("hijack unsupported")
+	}
+	return hj.Hijack()
+}
+
+func (s *statusCaptureWriter) Flush() {
+	if fl, ok := s.ResponseWriter.(http.Flusher); ok {
+		fl.Flush()
+	}
 }
 
 func envOrDefault(k, def string) string {
@@ -124,15 +151,16 @@ func main() {
 	prx.Hooks = proxy.DefaultRuntimeHooks()
 
 	srv := &server{
-		auth:     ac,
-		logMap:   logicalmap.NewStore(""),
-		firstMAC: firstmac.NewStore(""),
-		bpfMgr:   bpfwatch.NewManager(),
-		linkMgr:  linkprobe.NewManager(),
-		docker:   dockerext.NewClient(""),
-		proxy:    prx,
-		uiDir:    *uiDir,
-		extctl:   *extctlPath,
+		auth:         ac,
+		logMap:       logicalmap.NewStore(""),
+		firstMAC:     firstmac.NewStore(""),
+		bpfMgr:       bpfwatch.NewManager(),
+		linkMgr:      linkprobe.NewManager(),
+		docker:       dockerext.NewClient(""),
+		proxy:        prx,
+		uiDir:        *uiDir,
+		extctl:       *extctlPath,
+		upstreamBase: strings.TrimRight(*upstream, "/"),
 	}
 
 	mux := http.NewServeMux()
@@ -270,11 +298,14 @@ func (s *server) registerRoutes(mux *http.ServeMux) {
 				}
 			}
 		}
-		s.proxy.ServeHTTP(w, r)
-		if destroyLabID != "" {
-			s.bpfMgr.Stop(destroyLabID, "")
-		} else if r.Method == http.MethodPost && r.URL.Path == "/api/labs/session/factory/create" {
-			s.maybeSyncLabFirstMAC(r, true)
+		scw := &statusCaptureWriter{ResponseWriter: w, status: http.StatusOK}
+		s.proxy.ServeHTTP(scw, r)
+		if scw.status >= 200 && scw.status < 300 {
+			if destroyLabID != "" {
+				s.bpfMgr.Stop(destroyLabID, "")
+			} else if r.Method == http.MethodPost && r.URL.Path == "/api/labs/session/factory/create" {
+				s.maybeSyncLabFirstMAC(r, true)
+			}
 		}
 	})
 }
@@ -393,6 +424,9 @@ func (s *server) handleLogicalMapImage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", ctype)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-cache")
+	if ctype == "image/svg+xml" {
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox")
+	}
 	_, _ = w.Write(b)
 }
 
@@ -517,8 +551,15 @@ func (s *server) onlineSatelliteIPs(r *http.Request) []string {
 	}
 	type clusterResp struct {
 		Satellites []clusterSat `json:"satellites"`
+		Data       *struct {
+			Satellites []clusterSat `json:"satellites"`
+		} `json:"data"`
 	}
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "http://127.0.0.1:8024/cluster/api.php?action=status", nil)
+	base := s.upstreamBase
+	if base == "" {
+		base = "http://127.0.0.1:8024"
+	}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, base+"/cluster/api.php?action=status", nil)
 	if err != nil {
 		return nil
 	}
@@ -538,8 +579,12 @@ func (s *server) onlineSatelliteIPs(r *http.Request) []string {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 128<<10)).Decode(&cr); err != nil {
 		return nil
 	}
-	out := make([]string, 0, len(cr.Satellites))
-	for _, sat := range cr.Satellites {
+	sats := cr.Satellites
+	if len(sats) == 0 && cr.Data != nil {
+		sats = cr.Data.Satellites
+	}
+	out := make([]string, 0, len(sats))
+	for _, sat := range sats {
 		if sat.HostStatus == 1 && strings.TrimSpace(sat.HostIP) != "" {
 			out = append(out, strings.TrimSpace(sat.HostIP))
 		}

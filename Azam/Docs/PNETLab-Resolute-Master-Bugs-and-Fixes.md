@@ -38,7 +38,7 @@ This document records **the 38 active stock `8.4.6resolute1` bugs, packaging gap
   3. `labname.Folder`: `^/[/A-Za-z0-9_ -]*\z` (`0xb48523`, 20 bytes)
   4. `labname.Name`: `^[A-Za-z0-9_ -]+\.unl\z` (`0xb4cd1e`, 23 bytes)
   5. `labname.Secure`: `^[A-Za-z0-9 ._()\[\]+,/-]*\z` (`0xb545d5`, 28 bytes — still lacks `&` and `@`)
-- **Applied Fix:** [patch-path-validator.py](file:///E:/pnet-8.4.6/Azam/Patches/scripts/patch-path-validator.py) performs unique equal-length (`data.count(old_b) == 1`) in-place binary substitutions permitting `.`, `&`, `()`, `+`, `,`, `@` while keeping `internal/labname.HasDots` / `Clean` directory traversal jailing intact, validates `--version` before atomic `os.replace`, and restarts `pnetlab-webd`.
+- **Applied Fix:** [patch-path-validator.py](file:///E:/pnet-8.4.6/Azam/Patches/scripts/patch-path-validator.py) performs unique equal-length (`data.count(old_b) == 1`) in-place binary substitutions permitting `.`, `&`, `()`, `+`, `,`, `@` (and `~`, `=`, `[]`, `%`, `!`, `;`, `'`, `/` on `labname.Secure`) while keeping `internal/labname.HasDots` / `Clean` directory traversal jailing intact, validates `--version` before atomic `os.replace`, and restarts `pnetlab-webd`.
 
 ### Bug 3: Workspace ZIP Archive Export & Import Hard-Capped (`Error 80074` & `"unsafe archive: N directory records"`)
 - **Severity:** HIGH (Blocks root/collection workspace exports and large ZIP imports like `> 10,000` directory records / `> 256 MiB` unpacked)
@@ -52,7 +52,7 @@ This document records **the 38 active stock `8.4.6resolute1` bugs, packaging gap
 - **8.4.6resolute1 Status:** **UNFIXED** (`lab-shell.Dbu48uSd.js` native console tab dispatcher, asymmetric Fit View centering + unmeasured off-screen refresh, and `customText` `border`/`box-shadow`/`box-sizing` stripping still require patching)
 - **Applied Fix:**
   - [patch-console-names.py](file:///E:/pnet-8.4.6/Azam/Patches/scripts/patch-console-names.py) patches `lab-shell.*.js` `Tv()` native telnet dispatcher so browser console tabs carry clean node/lab names across direct and proxied consoles.
-  - [patch-canvas-fitview.py](file:///E:/pnet-8.4.6/Azam/Patches/scripts/patch-canvas-fitview.py) patches `lab-shell.*.js` `bk()` to return clean symmetric padding (so `[ ]` Fit View centers the topology in the true canvas center even when `#pnq-sysmon` or `.svelte-flow__minimap` are visible) and patches `j_()` to preserve `.measured` dimensions across node refreshes when `onlyRenderVisibleElements=true`, bumping the `themes/*/index.html` cache-buster to `?v=azam3`.
+  - [patch-canvas-fitview.py](file:///E:/pnet-8.4.6/Azam/Patches/scripts/patch-canvas-fitview.py) patches `lab-shell.*.js` `bk()` to return clean symmetric padding (so `[ ]` Fit View centers the topology in the true canvas center even when `#pnq-sysmon` or `.svelte-flow__minimap` are visible) and patches `j_()` to preserve `.measured` dimensions across node refreshes when `onlyRenderVisibleElements=true`, bumping the `themes/*/index.html` cache-buster to `?v=azam-<sha8>`.
   - [patch-deco-styles.py](file:///E:/pnet-8.4.6/Azam/Patches/scripts/patch-deco-styles.py) uses Rollup/Terser-agnostic regexes (`lab-shell.Dbu48uSd.js`) to preserve `border`, `box-shadow`, and `box-sizing` on `customText` SVG/HTML decorations.
 
 ### Bug 5: Multi-Node Cluster `rrsync` Lock Serialization & Post-Join Self-Heal
@@ -104,7 +104,7 @@ This document records **the 38 active stock `8.4.6resolute1` bugs, packaging gap
 - **8.4.6resolute1 Status:** **PARTIAL (`config_asav.py` Day-0 two-boot ISO added upstream / `no shutdown` & `EOF` spin guards still needed)** — All 7 `config_*.py` overlays (`config_{vios,viosl2,asav,vtedge,c8000vcm,csr1000v,cat9kv}.py`) are rebased onto `8.4.6resolute1`, preserving upstream Multi-Config Sets (`RUNNING_FILE`/`get_running`), `config_asav` Day-0 ISO boot, and `config_cat9kv` `boot_deadline=900`, while `apply-fixes.py` Step 10 hardens **all remaining `config_*.py` & `wrconf_*.py` scripts** (`while ... == -1`, `while ... in (-1, ...)`, and `TIMEOUT`-only loops) against 100% CPU `pexpect.EOF` spins (`pnet-azam-selfheal` tracks `config_*.py` and `wrconf_*.py` in `cfgscripts_sig`).
 - **Applied Fix:**
   - Normalizes un-shut configured IOSv interfaces (`no shutdown`) safely across `createdosdisk*.sh` and `config_vios*.py`, guards all `config_*.py` and `wrconf_*.py` scripts against `pexpect.EOF` 100% CPU spin loops, and hardens `iol-cmd.py` Telnet IAC + pagination handling.
-  - Runs `pnet-sat-orphan-cleanup.timer` every `5m` (`120s` grace) on Satellite hosts to sweep stale `vunl*` / `vxp*` / empty `vnet*` / `dead` containers while preserving saved node configs.
+  - Runs `pnet-sat-orphan-cleanup.timer` every `2m` (`120s` grace) on Master (`--master-safe`) & Satellite hosts to sweep stale `vunl*` / `vxp*` / empty `vnet*` / `dead` containers while preserving saved node configs.
 
 ---
 
@@ -243,7 +243,7 @@ This document records **the 38 active stock `8.4.6resolute1` bugs, packaging gap
 
 ### Bug 28: Virtual-Switch `virtio-net-pci` TX Checksum Corruption (`Cat9Kv`/`IOL`) & `winserver-S2012-R2-x64-adcs` `e1000` Driver Guard
 - **Severity:** CRITICAL (QEMU appliances using `virtio-net-pci` with default `VIRTIO_NET_F_CSUM` offload emitted partial TCP checksums `0x8462` across `Cat9Kv`/`IOL`, dropping TCP handshakes — `8.4.6` `pnetlab-execd` only sets `-global virtio-net-pci.guest_csum=off` guest RX flags, omitting per-device TX `csum=off,gso=off`; `winserver-S2012-R2-x64-adcs` lacked a bound `NetKVM` virtio NIC driver)
-- **Components:** [pnet-qemu-wrapper](file:///E:/pnet-8.4.6/Azam/Patches/overlays/pnet-qemu-wrapper), [sanitize-labs.py](file:///E:/pnet-8.4.6/Azam/Patches/scripts/sanitize-labs.py) (`SANITIZER_VERSION = 13`), [test-suite.py](file:///E:/pnet-8.4.6/Azam/Patches/scripts/test-suite.py)
+- **Components:** [pnet-qemu-wrapper](file:///E:/pnet-8.4.6/Azam/Patches/overlays/pnet-qemu-wrapper), [sanitize-labs.py](file:///E:/pnet-8.4.6/Azam/Patches/scripts/sanitize-labs.py) (`SANITIZER_VERSION >= 13`), [test-suite.py](file:///E:/pnet-8.4.6/Azam/Patches/scripts/test-suite.py)
 - **Applied Fix:** `_maybe_rewrite_nic()` in `pnet-qemu-wrapper` appends `,csum=off,gso=off` to every emitted `virtio-net-pci` device (when `csum=` is absent), while `_classify_token_identity()` (`*winserver*` -> `SKIP_VIRTIO_NET=1`) and `sanitize-labs.py` (`VIOS_NIC_TEMPLATES = {"vios", "viosl2", "winserver"}`) heal `winserver` cleanly back to `e1000`.
 
 ### Bugs 29–34: Universal Native Panels, Observability Tools, ECMP Matching, & Validation Dual-Stack Fixes (Tests 31–36)
@@ -254,13 +254,13 @@ This document records **the 38 active stock `8.4.6resolute1` bugs, packaging gap
   - **Bug 31 — Topology Overlays (`patch-topology-overlays.py`, Test 33):** Generalized Rollup-safe `zi()` table normalizer for `8.4.6` `lab-shell.Dbu48uSd.js`, ECMP/EOS/FRR/IPv6 overlay parsing, and Light-theme readable SVG edges.
   - **Bug 32 — BGP Best-Path Waterfall (`patch-bgp-waterfall.py`, Test 34):** Dual-stack IPv6 prefixes/next-hops in `pnet_bgpparse.py`, EOS/FRR/Confederation support, `.bw-modal` z-index clearance, and search/export UX (`pnetlab-bgp-waterfall-enhancements.js`).
   - **Bug 33 — Rack View (`patch-rack-view.py`, Test 35):** `#pnq-rack-panel` z-index/drag-clamp (`RK-BUG-01`), Light/Solarized theme readability (`RK-BUG-02`), multi-vendor `pnet_racklayout.py` classify (`RK-BUG-03`), and per-lab `localStorage` isolation (`RK-BUG-04`).
-  - **Bug 34 — Native Panels, Dual-Stack/Jumbo Validation & Captures (`patch-native-panels.py`, Test 36):** RoCE sibling toolbar, dual-stack IPv6 + Jumbo MTU (`ping`/`trace`/`tcp connect`) allowlists in `pnet_validation_transport.py`, and `captures-init.js` PCAP controls.
+  - **Bug 34 — Native Panels, Dual-Stack/Jumbo Validation & Captures (`patch-native-panels.py`, Test 36):** RoCE sibling toolbar, shared IPv4/IPv6 `ip()` helper + Jumbo MTU `ping` (`-s 0..9188`) in `pnet_validation_transport.py`, and `captures-init.js` PCAP controls.
 
 ### Bug 35: Ubuntu 26.04 Python 3.12+ Invalid Escape `SyntaxWarning` in Upstream `config_ceos.py` & `config_junosvex.py`
 - **Severity:** MEDIUM (Upstream `config_ceos.py` contains 3 unescaped `\$` / `\(` literals and `config_junosvex.py` contains 12 unescaped `\w` regex literals inside double-quoted strings, emitting noisy `SyntaxWarning` diagnostics on every Python 3.12+ execution on Ubuntu 26.04)
 - **Components:** `/opt/unetlab/config_scripts/config_ceos.py`, `/opt/unetlab/config_scripts/config_junosvex.py`, [apply-fixes.py](file:///E:/pnet-8.4.6/Azam/Patches/apply-fixes.py), [test-suite.py](file:///E:/pnet-8.4.6/Azam/Patches/scripts/test-suite.py)
 - **8.4.6resolute1 Status:** **UNFIXED**
-- **Applied Fix:** `apply-fixes.py` (`_normalize_config_script_escapes()`, Step 10) atomically normalizes invalid escape sequences in `config_ceos.py` and `config_junosvex.py` so every config script compiles cleanly under `python3 -W error::SyntaxWarning -m py_compile` (enforced by `test-suite.py` Test 16).
+- **Applied Fix:** `apply-fixes.py` (`_normalize_config_script_escapes()`, Step 10) token-safely normalizes invalid escape sequences in non-raw string literals of `config_ceos.py` and `config_junosvex.py` so every config script compiles cleanly under `python3 -W error::SyntaxWarning -m py_compile` (enforced by `test-suite.py` `test_opt18_vios_noshut_and_config_scripts`).
 
 ### Bug 36: `xrdvr.yml` Emits Abstract `-device virtio-balloon` on x86_64 `q35` Without `-pci` *(New `8.4.6` Audit Finding)*
 - **Severity:** HIGH (Upstream `/opt/unetlab/html/templates/{intel,amd}/xrdvr.yml` sets `qemu_options` with `-machine type=q35,accel=kvm... -device virtio-balloon`; on x86_64 `q35`, abstract `virtio-balloon` omits the `-pci` suffix and fails QEMU startup unless normalized to `virtio-balloon-pci`)

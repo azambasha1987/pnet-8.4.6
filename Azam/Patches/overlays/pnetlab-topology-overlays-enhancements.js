@@ -28,9 +28,9 @@
     st.textContent = [
       ENH_MARKER,
       /* OV-BUG-01: Clear .pnq-undo-bar & #pnq-nh-pill at top-right */
-      '.pnq-ov-panel:not([data-pnq-dragged="1"]):not(.pnq-ov-max) { top: 58px !important; max-height: calc(100vh - 82px) !important; z-index: 960 !important; }',
+      '.pnq-ov-panel:not([data-pnq-dragged="1"]):not(.pnq-ov-max) { top: 58px !important; max-height: calc(100vh - 82px) !important; z-index: 100068 !important; }',
       '.pnq-ov-panel { width: 320px !important; max-width: calc(100vw - 24px) !important; }',
-      '.pnq-ov-panel.pnq-ov-max { left: 16px !important; top: 58px !important; right: 16px !important; width: auto !important; max-width: none !important; max-height: calc(100vh - 76px) !important; z-index: 960 !important; }',
+      '.pnq-ov-panel.pnq-ov-max { left: 16px !important; top: 58px !important; right: 16px !important; width: auto !important; max-width: none !important; max-height: calc(100vh - 76px) !important; z-index: 100068 !important; }',
       '.pnq-ov-p-hacts { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }',
       '.pnq-ov-p-maxbtn {',
       '  cursor: pointer; background: transparent; color: inherit; border: 1px solid var(--pnq-panel-border, #444c56);',

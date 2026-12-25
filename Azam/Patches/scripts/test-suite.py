@@ -1630,7 +1630,7 @@ def test_opt24_ebtables_gw_guard():
     if not os.path.isfile(ovf_script):
         return False, f"{ovf_script} missing"
     src = open(ovf_script, "r", encoding="utf-8", errors="ignore").read()
-    for req in ("PNETLAB-GW-GUARD", "--arp-ip-src 192.168.1.1", "--ip-src 192.168.1.1", "--ip-sport 67"):
+    for req in ("PNETLAB-GW-GUARD", "--arp-ip-src", "--ip-src", "--ip-sport 67", "route show default"):
         if req not in src:
             return False, f"{ovf_script} missing Bug 13 guard rule ({req})"
 
@@ -1642,7 +1642,7 @@ def test_opt24_ebtables_gw_guard():
         if not ok_f or "PNETLAB-GW-GUARD" not in out_f:
             return False, f"ebtables FORWARD missing jump to PNETLAB-GW-GUARD (FORWARD={out_f!r})"
 
-    return True, "ebtables PNETLAB-GW-GUARD (192.168.1.1 ARP/IP + UDP/67) script & live filter verified"
+    return True, "ebtables PNETLAB-GW-GUARD (dynamic gateway ARP/IP + UDP/67) script & live filter verified"
 
 
 def test_opt25_telemetryd_health():

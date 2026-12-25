@@ -178,6 +178,7 @@ export function createModal(title) {
     document.removeEventListener('keydown', onKey);
     backdrop.remove();
   };
+  backdrop._epClose = doClose;
   close.onclick = doClose;
   head.append(h3, close);
   const body = document.createElement('div');
@@ -216,7 +217,10 @@ async function boot() {
 
   // Main SPA routes (/main/ or /)
   const routeMain = async () => {
-    document.querySelectorAll('.ep-modal-backdrop').forEach((el) => el.remove());
+    document.querySelectorAll('.ep-modal-backdrop').forEach((el) => {
+      if (typeof el._epClose === 'function') el._epClose();
+      else el.remove();
+    });
     const h = location.hash || '';
     let activeRoute = '';
     if (h.includes('users') || h.includes('roles')) {

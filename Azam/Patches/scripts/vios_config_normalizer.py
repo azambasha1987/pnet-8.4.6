@@ -20,12 +20,12 @@ import time
 # Loopback, Tunnel, Port-channel, Null, Vlan).
 _PHYS_ETH_IFACE_RE = re.compile(
     r"^([ \t]*)interface\s+((?:Gigabit|Fast|TenGigabit|TwoGigabit|FiveGigabit|"
-    r"TwentyFiveGigE|FortyGigabit|HundredGigE)?Ethernet[0-9/]+)\s*$",
+    r"TwentyFiveGigE|FortyGigabit|HundredGigE)(?:Ethernet)?[0-9/]+|Ethernet[0-9/]+)\s*$",
     re.IGNORECASE,
 )
 _SUBIF_PARENT_RE = re.compile(
     r"^\s*interface\s+((?:Gigabit|Fast|TenGigabit|TwoGigabit|FiveGigabit|"
-    r"TwentyFiveGigE|FortyGigabit|HundredGigE)?Ethernet[0-9/]+)\.\S+",
+    r"TwentyFiveGigE|FortyGigabit|HundredGigE)(?:Ethernet)?[0-9/]+|Ethernet[0-9/]+)\.\S+",
     re.IGNORECASE,
 )
 _BANNER_START_RE = re.compile(r"^\s*banner\s+\S+\s+(\S)", re.IGNORECASE)
@@ -57,16 +57,17 @@ def _find_subif_parents(lines):
     in_banner = None
     for ln in lines:
         if in_banner is not None:
-            if in_banner in ln:
+            if in_banner in ln or (in_banner == "^C" and ("\x03" in ln or "^c" in ln.lower())):
                 in_banner = None
             continue
         bm = _BANNER_START_RE.match(ln)
         if bm:
             delim = bm.group(1)
-            # One-line banner has delimiter twice; ^C ends on CTRL-C or literal ^C
-            tail = ln[bm.end():]
-            marker = "^C" if delim == "^" and ln[bm.start(1):bm.start(1) + 2] == "^C" else delim
-            if marker not in tail:
+            # One-line banner has delimiter twice; ^C ends on CTRL-C or literal ^C/^c
+            is_ctrlc = delim == "^" and ln[bm.start(1):bm.start(1) + 2].lower() == "^c"
+            tail = ln[bm.start(1) + (2 if is_ctrlc else 1):]
+            marker = "^C" if is_ctrlc else delim
+            if marker not in tail and not (is_ctrlc and ("\x03" in tail or "^c" in tail.lower())):
                 in_banner = marker
             continue
         m = _SUBIF_PARENT_RE.match(ln)
@@ -130,7 +131,7 @@ def ensure_vios_no_shutdown(cfg_text):
         ln = lines[i]
         if in_banner is not None:
             out.append(ln)
-            if in_banner in ln:
+            if in_banner in ln or (in_banner == "^C" and ("\x03" in ln or "^c" in ln.lower())):
                 in_banner = None
             i += 1
             continue
@@ -138,10 +139,11 @@ def ensure_vios_no_shutdown(cfg_text):
         bm = _BANNER_START_RE.match(ln)
         if bm:
             delim = bm.group(1)
-            tail = ln[bm.end():]
-            marker = "^C" if delim == "^" and ln[bm.start(1):bm.start(1) + 2] == "^C" else delim
+            is_ctrlc = delim == "^" and ln[bm.start(1):bm.start(1) + 2].lower() == "^c"
+            tail = ln[bm.start(1) + (2 if is_ctrlc else 1):]
+            marker = "^C" if is_ctrlc else delim
             out.append(ln)
-            if marker not in tail:
+            if marker not in tail and not (is_ctrlc and ("\x03" in tail or "^c" in tail.lower())):
                 in_banner = marker
             i += 1
             continue
@@ -343,17 +345,27 @@ def _send_clean_lines_conf_t(handler, lines, expctimeout, longtimeout, tgt_host=
     except Exception:
         pass
 
-    # Filter literal ^C banner blocks before CLI paste so serial paste cannot get stuck or write ^CC
-    skip_banner = False
+    # Filter banner blocks (case-insensitive ^C/^c, \x03, or arbitrary delimiter) before CLI paste
+    skip_banner_delim = None
     for idx, line in enumerate(lines):
         st = line.strip()
-        if skip_banner:
-            if "^C" in line or "\x03" in line:
-                skip_banner = False
+        if skip_banner_delim is not None:
+            if skip_banner_delim == "^C":
+                if "^c" in line.lower() or "\x03" in line:
+                    skip_banner_delim = None
+            elif skip_banner_delim in line:
+                skip_banner_delim = None
             continue
-        if re.match(r"^banner\s+\w+\s+\^C", st, re.IGNORECASE):
-            if "^C" not in st[st.find("^C") + 2:]:
-                skip_banner = True
+        bm = _BANNER_START_RE.match(st)
+        if bm:
+            delim = bm.group(1)
+            is_ctrlc = delim == "^" and st[bm.start(1):bm.start(1) + 2].lower() == "^c"
+            tail = st[bm.start(1) + (2 if is_ctrlc else 1):]
+            if is_ctrlc:
+                if "^c" not in tail.lower() and "\x03" not in tail:
+                    skip_banner_delim = "^C"
+            elif delim not in tail:
+                skip_banner_delim = delim
             continue
         handler.send(f"{line}\r")
         time.sleep(0.02)

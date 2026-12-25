@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -19,9 +18,7 @@ import (
 const MaxImageBytes = 10 << 20 // 10 MiB hard limit
 
 var (
-	svgDangerousAttrRe = regexp.MustCompile(`(?is)\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)`)
-	svgJSURIRe         = regexp.MustCompile(`(?is)(href|xlink:href|src)\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*')`)
-	allowedSchemes     = map[string]bool{
+	allowedSchemes = map[string]bool{
 		"telnet": true,
 		"ssh":    true,
 		"rdp":    true,
@@ -30,7 +27,24 @@ var (
 		"http":   true,
 		"https":  true,
 	}
+	blockedSVGTags = map[string]bool{
+		"script": true, "foreignobject": true, "iframe": true, "object": true,
+		"embed": true, "animate": true, "animatemotion": true, "animatetransform": true,
+		"set": true, "style": true, "link": true, "meta": true, "base": true,
+	}
 )
+
+func stripControlAndSpace(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c > 0x20 && c != 0x7f {
+			b.WriteByte(c)
+		}
+	}
+	return strings.ToLower(b.String())
+}
 
 // Hotspot defines an interactive node or custom-URL region placed over a logical map image.
 type Hotspot struct {
@@ -130,7 +144,7 @@ func SanitizeSVG(raw []byte) ([]byte, error) {
 			continue
 		case xml.StartElement:
 			name := strings.ToLower(t.Name.Local)
-			if skipDepth > 0 || name == "script" || name == "foreignobject" || name == "iframe" || name == "object" || name == "embed" {
+			if skipDepth > 0 || blockedSVGTags[name] {
 				skipDepth++
 				continue
 			}
@@ -146,9 +160,18 @@ func SanitizeSVG(raw []byte) ([]byte, error) {
 				if strings.HasPrefix(al, "on") || sp == "_xmlns" || al == "_xmlns" {
 					continue
 				}
-				valLow := strings.ToLower(strings.TrimSpace(a.Value))
-				if (al == "href" || al == "xlink:href" || al == "src") &&
-					(strings.HasPrefix(valLow, "javascript:") || strings.HasPrefix(valLow, "data:text/html")) {
+				valNorm := stripControlAndSpace(a.Value)
+				if al == "href" || al == "xlink:href" || al == "src" {
+					if strings.HasPrefix(valNorm, "javascript:") || strings.HasPrefix(valNorm, "vbscript:") ||
+						(strings.HasPrefix(valNorm, "data:") &&
+							!strings.HasPrefix(valNorm, "data:image/png;base64,") &&
+							!strings.HasPrefix(valNorm, "data:image/jpeg;base64,") &&
+							!strings.HasPrefix(valNorm, "data:image/gif;base64,") &&
+							!strings.HasPrefix(valNorm, "data:image/webp;base64,")) {
+						continue
+					}
+				}
+				if al == "style" && (strings.Contains(valNorm, "javascript:") || strings.Contains(valNorm, "expression(") || strings.Contains(valNorm, "@import") || strings.Contains(valNorm, "url(")) {
 					continue
 				}
 				if al == "xmlns" && a.Name.Space == "" {
@@ -176,7 +199,7 @@ func SanitizeSVG(raw []byte) ([]byte, error) {
 				skipDepth--
 				continue
 			}
-			if name == "script" || name == "foreignobject" || name == "iframe" || name == "object" || name == "embed" {
+			if blockedSVGTags[name] {
 				continue
 			}
 			out.WriteString("</")
@@ -191,9 +214,7 @@ func SanitizeSVG(raw []byte) ([]byte, error) {
 	if !sawSVG {
 		return nil, errors.New("SVG payload missing root <svg> element")
 	}
-	res := svgDangerousAttrRe.ReplaceAll(out.Bytes(), nil)
-	res = svgJSURIRe.ReplaceAll(res, nil)
-	return res, nil
+	return out.Bytes(), nil
 }
 
 // ValidateHotspots validates node references and external custom URL schemes.

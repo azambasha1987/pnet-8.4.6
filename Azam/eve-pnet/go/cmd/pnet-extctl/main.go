@@ -86,9 +86,15 @@ func handleNet(ctx context.Context, cmd string, args []string) error {
 			_ = netadmin.ReconcileNat(ctx, "")
 		}
 		natPend := filepath.Join(common.BackupRoot, "nat0-pending-cidr.txt")
+		prevMasked := ""
+		if prev.Subnets.Nat0CIDR != "" {
+			if _, _, pm, rerr := netadmin.RenderUdhcpdConf("", prev.Subnets.Nat0CIDR, prev.Subnets.Nat0DNS); rerr == nil {
+				prevMasked = pm
+			}
+		}
 		if rawC, errC := os.ReadFile(natPend); errC == nil {
 			cidr := strings.TrimSpace(string(rawC))
-			if cidr != "" && cidr != "10.0.137.0/24" {
+			if cidr != "" && cidr != "10.0.137.0/24" && cidr != prevMasked {
 				netadmin.RemoveNatRulesForCIDR(ctx, cidr)
 			}
 			_ = os.Remove(natPend)
@@ -121,20 +127,41 @@ func handleNet(ctx context.Context, cmd string, args []string) error {
 			}
 		}
 
-		if sub.Nat0CIDR != "" && sub.Nat0CIDR != "10.0.137.0/24" {
-			if _, _, maskedNet, rerr := netadmin.RenderUdhcpdConf("", sub.Nat0CIDR, sub.Nat0DNS); rerr == nil {
-				_ = common.AtomicWriteFile(filepath.Join(common.BackupRoot, "nat0-pending-cidr.txt"), []byte(maskedNet+"\n"), 0o640)
+		oldMasked := ""
+		if st.Subnets.Nat0CIDR != "" && st.Subnets.Nat0CIDR != "10.0.137.0/24" {
+			if _, _, om, oerr := netadmin.RenderUdhcpdConf("", st.Subnets.Nat0CIDR, st.Subnets.Nat0DNS); oerr == nil {
+				oldMasked = om
 			}
 		}
+		newMasked := ""
+		if sub.Nat0CIDR != "" && sub.Nat0CIDR != "10.0.137.0/24" {
+			if _, _, nm, rerr := netadmin.RenderUdhcpdConf("", sub.Nat0CIDR, sub.Nat0DNS); rerr != nil {
+				return rerr
+			} else {
+				newMasked = nm
+				_ = common.AtomicWriteFile(filepath.Join(common.BackupRoot, "nat0-pending-cidr.txt"), []byte(nm+"\n"), 0o640)
+			}
+		}
+		prevState := st
 		st.Subnets = sub
 		if err := netadmin.SaveState("", st); err != nil {
 			return err
 		}
 		if err := netadmin.ReconcileNat(ctx, ""); err != nil {
+			_ = netadmin.SaveState("", prevState)
+			_ = netadmin.ReconcileNat(ctx, "")
 			return err
 		}
+		if oldMasked != "" && oldMasked != newMasked {
+			netadmin.RemoveNatRulesForCIDR(ctx, oldMasked)
+		}
 		if err := netadmin.ArmDeadManRevert(ctx, deadManUnit); err != nil {
-			return fmt.Errorf("arm dead-man revert timer failed: %w", err)
+			_ = netadmin.SaveState("", prevState)
+			_ = netadmin.ReconcileNat(ctx, "")
+			if newMasked != "" && newMasked != oldMasked {
+				netadmin.RemoveNatRulesForCIDR(ctx, newMasked)
+			}
+			return fmt.Errorf("arm dead-man revert timer failed (reverted): %w", err)
 		}
 		b, _ := json.Marshal(st.Subnets)
 		fmt.Println(string(b))
@@ -172,7 +199,7 @@ func handleMAC(ctx context.Context, cmd string, args []string) error {
 	}
 	for _, sat := range sats {
 		sat = strings.TrimSpace(sat)
-		if sat == "" || strings.ContainsAny(sat, ";|&`$\\\"' ") {
+		if sat == "" || strings.ContainsAny(sat, ";|&`$\\\"' \t\r\n@:") || strings.HasPrefix(sat, "-") {
 			continue
 		}
 		_ = exec.CommandContext(ctx, "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "root@"+sat,

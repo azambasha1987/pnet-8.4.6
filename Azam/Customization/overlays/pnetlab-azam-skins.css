@@ -543,7 +543,7 @@ html[data-azam-skin] .pnq-canvas-flow.pnq-canvas-flow.pnq-canvas-flow:not(.azam-
   --pnq-chip-fg: var(--azam-text);
   --pnq-fg-strong: var(--azam-text);
   --pnq-fg-dim: var(--azam-text-dim);
-  --pnq-accent: var(--azam-accent-2);
+  --pnq-accent: var(--azam-accent);
   --pnq-accent-rgb: var(--azam-accent-rgb);
   --pnq-accent-strong: var(--azam-accent-2);
   --pnq-primary-btn-bg: var(--azam-btn-bg);
@@ -666,7 +666,7 @@ html[data-azam-skin][data-azam-skin][data-azam-skin]:not(.azam-off) {
   --pnq-hover-bg: var(--azam-surface-2);
   --pnq-fg-strong: var(--azam-text);
   --pnq-fg-dim: var(--azam-text-dim);
-  --pnq-accent: var(--azam-accent-2);
+  --pnq-accent: var(--azam-accent);
   --pnq-accent-soft: rgba(var(--azam-accent-rgb), 0.18);
   --pnq-danger-fg: #ff8a80;
 

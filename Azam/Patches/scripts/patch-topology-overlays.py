@@ -600,7 +600,7 @@ def _edge_costs(adjacencies, if_cost_by_node):
                 continue
         # IOS / FRR / EOS: e.g. "O>* 10.0.0.0/24 [110/20] via 10.1.12.2, eth0" or "O IA  2001:db8::/32"
         mi = re.match(
-            r"^([A-Z][A-Z0-9*> ]{0,6}?)\\s+(\\d{1,3}(?:\\.\\d{1,3}){3}(?:/\\d{1,2})?|[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{0,4})+:?[0-9a-fA-F]*/\\d{1,3})(?:\\s|$|\\[)",
+            r"^([A-Z][A-Z0-9*> ]{0,6}?)\\s+(\\d{1,3}(?:\\.\\d{1,3}){3}(?:/\\d{1,2})?|(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}/\\d{1,3})(?:\\s|$|\\[)",
             s,
         )
         if mi and mi.group(1).strip() not in ("VRF", "Codes", "Gateway"):
@@ -884,8 +884,11 @@ def rollback(root="/", dry_run=False):
             if dry_run:
                 log(f"Would restore {dst} from {orig}", "INFO")
             else:
-                shutil.copy2(orig, dst)
+                tmp_d = f"{dst}.tmp.{os.getpid()}"
+                shutil.copy2(orig, tmp_d)
+                os.replace(tmp_d, dst)
                 _fix_perms(dst, 0o755 if dst.endswith(".py") else 0o644)
+                os.remove(orig)
                 log(f"Restored {dst}", "FIXED")
             n += 1
     for p in sorted(glob.glob(_rp(root, "/opt/unetlab/html/themes/*/js/pnetlab-topology-overlays-enhancements.js"))):

@@ -369,24 +369,39 @@ for i, ln in enumerate(lines):
         if depth <= 0:
             close_idx = i
             break
-if active_idx is not None and re.search(r"r\|\^?/dev/nbd", lines[active_idx]) and "a|.*|" not in lines[active_idx]:
-    print("clean")
-    sys.exit(0)
+accept_all_re = re.compile(r'"a([^A-Za-z0-9])\.\*\1"')
+if active_idx is not None:
+    end_idx = active_idx
+    if "[" in lines[active_idx] and "]" not in lines[active_idx]:
+        for k in range(active_idx + 1, len(lines)):
+            end_idx = k
+            if "]" in lines[k]:
+                break
+    span_txt = "".join(lines[active_idx:end_idx + 1])
+    if re.search(r"r\|\^?/dev/nbd", span_txt) and not accept_all_re.search(span_txt):
+        print("clean")
+        sys.exit(0)
 if dry:
     print("dirty")
     sys.exit(0)
-# Never append "a|.*|" after rejecting /dev/nbd*: in LVM2 any accept pattern re-accepts udev aliases like /dev/disk/by-diskseq/*
+# Never append an accept-all pattern after rejecting /dev/nbd*: in LVM2 any accept pattern re-accepts udev aliases like /dev/disk/by-diskseq/*
 new_line = '\tglobal_filter = [ "r|^/dev/nbd.*|" ]\n'
 if active_idx is not None:
-    cur = lines[active_idx]
-    m = re.match(r"^(\s*global_filter\s*=\s*\[)(.*)(\]\s*)$", cur.rstrip("\r\n"))
+    end_idx = active_idx
+    if "[" in lines[active_idx] and "]" not in lines[active_idx]:
+        for k in range(active_idx + 1, len(lines)):
+            end_idx = k
+            if "]" in lines[k]:
+                break
+    span_txt = "".join(lines[active_idx:end_idx + 1])
+    m = re.match(r"^(\s*global_filter\s*=\s*\[)(.*)(\]\s*)$", span_txt.strip("\r\n"), re.S)
     if m:
         indent_head, body, tail = m.group(1), m.group(2).strip(), m.group(3)
-        parts = [pt.strip() for pt in re.findall(r'"[^"]*"', body) if "a|.*|" not in pt and "/dev/nbd" not in pt]
+        parts = [pt.strip() for pt in re.findall(r'"[^"]*"', body) if not accept_all_re.search(pt) and "/dev/nbd" not in pt]
         parts.insert(0, '"r|^/dev/nbd.*|"')
-        lines[active_idx] = f"{indent_head} " + ", ".join(parts) + f" {tail}\n"
+        lines[active_idx:end_idx + 1] = [f"{indent_head} " + ", ".join(parts) + f" {tail}\n"]
     else:
-        lines[active_idx] = new_line
+        lines[active_idx:end_idx + 1] = [new_line]
 elif comment_idx is not None:
     lines.insert(comment_idx + 1, new_line)
 elif close_idx is not None:
@@ -605,7 +620,11 @@ for _qopt in /opt/qemu-*/bin/qemu-system-x86_64 /opt/qemu-*/bin/qemu-system-i386
             chmod 0755 "$_qopt"
         fi
     elif [ -f "${_qopt}.real" ]; then
-        sync_file /usr/local/bin/pnet-qemu-wrapper "$_qopt" 0755
+        if grep -q '_PNET_QEMU_WRAPPED' "${_qopt}.real" 2>/dev/null; then
+            log_warn "${_qopt}.real contains wrapper script (recursive diversion avoided)"
+        else
+            sync_file /usr/local/bin/pnet-qemu-wrapper "$_qopt" 0755
+        fi
     fi
 done
 
@@ -676,12 +695,18 @@ fi
 
 if [ -f "$SCRIPT_DIR/scripts/setup-zram.sh" ]; then
     ZRAM_ARGS=()
-    if [ "$IS_DRYRUN" -eq 1 ]; then
+    if [ "$IS_CHECK" -eq 1 ]; then
+        ZRAM_ARGS+=("--check")
+    elif [ "$IS_DRYRUN" -eq 1 ]; then
         ZRAM_ARGS+=("--dry-run")
     elif [ "$NO_APT" -eq 0 ]; then
         ZRAM_ARGS+=("--install-deps")
     fi
-    bash "$SCRIPT_DIR/scripts/setup-zram.sh" "${ZRAM_ARGS[@]}" || log_warn "setup-zram.sh reported issues"
+    if [ "$IS_CHECK" -eq 1 ]; then
+        bash "$SCRIPT_DIR/scripts/setup-zram.sh" "${ZRAM_ARGS[@]}" || log_drift "ZRAM config/sysctl drift detected"
+    else
+        bash "$SCRIPT_DIR/scripts/setup-zram.sh" "${ZRAM_ARGS[@]}" || log_warn "setup-zram.sh reported issues"
+    fi
 fi
 
 if [ -f /etc/systemd/system/pnet-cpu-governor.service ] || [ -f /usr/local/bin/pnet-cpu-governor.py ]; then
@@ -791,7 +816,9 @@ if [ -f "$SQLITE_DB" ]; then
         for _dbp in "$SQLITE_DB" "${SQLITE_DB}-wal" "${SQLITE_DB}-shm"; do
             [ -e "$_dbp" ] || continue
             _owner="$(stat -c '%U:%G' "$_dbp" 2>/dev/null || echo unknown)"
+            _mode="$(stat -c '%a' "$_dbp" 2>/dev/null || echo unknown)"
             [ "$_owner" = "www-data:www-data" ] || log_drift "$_dbp owned by $_owner instead of www-data:www-data"
+            [ "$_mode" = "640" ] || log_drift "$_dbp mode is $_mode instead of 640"
         done
     else
         # Keep SQLite WAL/SHM strictly owned by www-data
@@ -822,9 +849,14 @@ existing = {}
 if os.path.isfile(dst_p):
     try:
         with open(dst_p, "r", encoding="utf-8") as f:
-            existing = json.load(f) or {}
+            loaded = json.load(f)
+        if not isinstance(loaded, dict):
+            print("invalid_json")
+            sys.exit(0)
+        existing = loaded
     except Exception:
-        existing = {}
+        print("invalid_json")
+        sys.exit(0)
 merged = _deep_merge(existing, desired)
 if merged == existing:
     print("unchanged")
@@ -840,7 +872,9 @@ else:
     print("updated")
 PYMERGE
     )
-    if [ "$DOCKER_RES" = "would_update" ]; then
+    if [ "$DOCKER_RES" = "invalid_json" ]; then
+        log_warn "/etc/docker/daemon.json contains invalid JSON; refusing to overwrite automatically."
+    elif [ "$DOCKER_RES" = "would_update" ]; then
         log_drift "/etc/docker/daemon.json needs update"
     elif [ "$DOCKER_RES" = "updated" ]; then
         systemctl restart docker >/dev/null 2>&1 || log_warn "systemctl restart docker failed"
@@ -955,7 +989,7 @@ else:
     os.replace(tmp_dst, dst)
     if os.path.exists(old_dst):
         shutil.rmtree(old_dst, ignore_errors=True)
-    for sub in ("apply-fixes.sh", "apply-optimizations.sh", "overlays/pnet-qemu-wrapper", "overlays/createdosdisk.sh", "overlays/createdosdisk_vios.sh", "overlays/config_vios.py", "overlays/config_viosl2.py", "overlays/config_asav.py", "overlays/config_vtedge.py", "overlays/config_c8000vcm.py", "overlays/config_csr1000v.py", "overlays/config_cat9kv.py", "scripts/vios_config_normalizer.py", "scripts/pnet-sat-orphan-cleanup.py", "scripts/pnet-ksm-burst.py", "scripts/setup-zram.sh", "system/pnet-azam-selfheal", "system/pnet-post-ovfstartup.sh", "system/pnet-rrsync"):
+    for sub in ("apply-fixes.sh", "apply-optimizations.sh", "overlays/pnet-qemu-wrapper", "overlays/pnet-docker-wrapper", "overlays/pnet-nsenter-wrapper", "overlays/createdosdisk.sh", "overlays/createdosdisk_vios.sh", "overlays/iol-cmd.py", "overlays/config_vios.py", "overlays/config_viosl2.py", "overlays/config_asav.py", "overlays/config_vtedge.py", "overlays/config_c8000vcm.py", "overlays/config_csr1000v.py", "overlays/config_cat9kv.py", "scripts/sanitize-labs.py", "scripts/fix-ise-virtio.py", "scripts/compact-overlays.py", "scripts/optimize-templates.py", "scripts/vios_config_normalizer.py", "scripts/pnet-sat-orphan-cleanup.py", "scripts/pnet-ksm-burst.py", "scripts/setup-zram.sh", "system/pnet-azam-selfheal", "system/pnet-post-ovfstartup.sh", "system/pnet-rrsync", "system/99pnetlabclean/module-setup.sh"):
         p = os.path.join(dst, sub)
         if os.path.isfile(p):
             os.chmod(p, 0o755)

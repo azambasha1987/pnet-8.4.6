@@ -116,9 +116,18 @@ WantedBy=multi-user.target
 def _image_in_use(img_path):
     """Return True if any process currently has img_path open or backed by an active overlay."""
     real_img = os.path.realpath(img_path)
-    r = subprocess.run(["fuser", real_img], capture_output=True)
-    if r.returncode == 0:
-        return True
+    fuser_bin = shutil.which("fuser")
+    if fuser_bin:
+        r = subprocess.run([fuser_bin, real_img], capture_output=True)
+        if r.returncode == 0:
+            return True
+    else:
+        for fd_link in glob.glob("/proc/[0-9]*/fd/*"):
+            try:
+                if os.path.realpath(fd_link) == real_img:
+                    return True
+            except OSError:
+                pass
     # Also check running QEMU cmdlines referencing the folder (backing chain reads)
     folder = os.path.basename(os.path.dirname(real_img))
     ps = subprocess.run(["pgrep", "-af", "qemu-system"], capture_output=True, text=True)
@@ -575,32 +584,54 @@ def process_image(img_path, check_only=False, force=False, quiet=False):
                         subprocess.run(["cp", "-p", img_inside, bak_inside], check=True)
 
                     print(f"[*] Rebuilding ISE initramfs in {img_path} (kver={kver}, drivers={' '.join(mods)})...")
-                    r = subprocess.run(
-                        [
-                            "chroot", mnt, "dracut", "--force",
-                            "--kver", kver,
-                            "--no-hostonly",
-                            "--add-drivers", " ".join(mods),
-                        ],
-                        capture_output=True, text=True, timeout=180,
-                    )
+                    try:
+                        r = subprocess.run(
+                            [
+                                "chroot", mnt, "dracut", "--force",
+                                "--kver", kver,
+                                "--no-hostonly",
+                                "--add-drivers", " ".join(mods),
+                            ],
+                            capture_output=True, text=True, timeout=180,
+                        )
+                    except subprocess.TimeoutExpired:
+                        print(f"[!] dracut timed out for {img_path} ({kver}); restoring backup", file=sys.stderr)
+                        if os.path.exists(bak_inside):
+                            subprocess.run(["cp", "-pf", bak_inside, img_inside], check=False)
+                        return False, "dracut-timeout"
                     if r.returncode != 0:
-                        print(f"[!] dracut failed for {img_path} ({kver}): {r.stderr.strip()}", file=sys.stderr)
+                        print(f"[!] dracut failed for {img_path} ({kver}): {r.stderr.strip()}; restoring backup", file=sys.stderr)
+                        if os.path.exists(bak_inside):
+                            subprocess.run(["cp", "-pf", bak_inside, img_inside], check=False)
                         return False, "dracut-fail"
                     if not _initrd_has_virtio_blk(img_inside):
-                        print(f"[!] Rebuilt {img_inside} still lacks virtio_blk!", file=sys.stderr)
+                        print(f"[!] Rebuilt {img_inside} still lacks virtio_blk; restoring backup!", file=sys.stderr)
+                        if os.path.exists(bak_inside):
+                            subprocess.run(["cp", "-pf", bak_inside, img_inside], check=False)
                         return False, "verify-fail"
                     print(f"[+] Successfully injected virtio_blk into {img_path} ({kver}).")
             subprocess.run(["sync"], check=False)
+            initrd_complete = (not missing) or (set(k for _, k in missing) == set(kver_mods.keys()))
         finally:
+            umount_ok = True
             for mp in reversed(mounted_extra):
-                subprocess.run(["umount", "-l", mp], capture_output=True)
-            subprocess.run(["umount", "-l", mnt], capture_output=True)
+                u_r = subprocess.run(["umount", mp], capture_output=True)
+                if u_r.returncode != 0:
+                    umount_ok = False
+                    subprocess.run(["umount", "-l", mp], capture_output=True)
+            u_m = subprocess.run(["umount", mnt], capture_output=True)
+            if u_m.returncode != 0:
+                umount_ok = False
+                subprocess.run(["umount", "-l", mnt], capture_output=True)
 
+        if not umount_ok:
+            print(f"[!] Clean umount failed on {img_path}; skipping stamp update and immediate disconnect safety.", file=sys.stderr)
+            return False, "umount-busy"
         _nbd_disconnect(nbd)
         nbd = None
-        _write_stamp(stamp_path, img_path, all_kvers)
-        return True, "fixed"
+        if initrd_complete:
+            _write_stamp(stamp_path, img_path, all_kvers)
+        return True, "fixed" if initrd_complete else "partial-no-virtio-module"
     finally:
         _nbd_disconnect(nbd)
         if os.path.isdir(mnt):

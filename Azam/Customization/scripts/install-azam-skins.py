@@ -135,16 +135,26 @@ def _stage_bundle(stage_dir=STAGE_DIR):
         dst_sub = os.path.join(stage_dir, sub)
         if os.path.isdir(src_sub):
             tmp_sub = f"{dst_sub}.tmp.{os.getpid()}"
-            if os.path.exists(tmp_sub):
-                shutil.rmtree(tmp_sub, ignore_errors=True)
+            old_sub = f"{dst_sub}.old.{os.getpid()}"
+            for p_rm in (tmp_sub, old_sub):
+                if os.path.exists(p_rm):
+                    shutil.rmtree(p_rm, ignore_errors=True)
             shutil.copytree(
                 src_sub,
                 tmp_sub,
                 ignore=lambda _d, names: [n for n in names if n == "__pycache__" or n.endswith(".pyc")],
             )
-            if os.path.exists(dst_sub):
-                shutil.rmtree(dst_sub, ignore_errors=True)
-            os.replace(tmp_sub, dst_sub)
+            try:
+                if os.path.exists(dst_sub):
+                    os.replace(dst_sub, old_sub)
+                os.replace(tmp_sub, dst_sub)
+            except Exception:
+                if os.path.exists(old_sub) and not os.path.exists(dst_sub):
+                    os.replace(old_sub, dst_sub)
+                shutil.rmtree(tmp_sub, ignore_errors=True)
+                raise
+            if os.path.exists(old_sub):
+                shutil.rmtree(old_sub, ignore_errors=True)
     staged_installer = os.path.join(stage_dir, "scripts", "install-azam-skins.py")
     if os.path.isfile(staged_installer):
         os.chmod(staged_installer, 0o755)
@@ -230,6 +240,12 @@ def apply_or_check(root="/", default_skin=None, dry_run=False, check_mode=False)
                 _atomic_write(APT_HOOK_PATH, hook_cmd, 0o644)
                 log(f"Installed APT self-heal hook: {APT_HOOK_PATH}", "APPLIED")
 
+    if root == "/" and check_mode:
+        for src, dst in ((CSS_SRC, os.path.join(STAGE_DIR, "overlays", "pnetlab-azam-skins.css")),
+                         (JS_SRC, os.path.join(STAGE_DIR, "overlays", "pnetlab-azam-skins.js"))):
+            if not os.path.isfile(dst) or _sha8(dst) != _sha8(src):
+                log(f"Staged bundle out of sync: {dst}", "WARN")
+                ok = False
     return ok if check_mode else True
 
 

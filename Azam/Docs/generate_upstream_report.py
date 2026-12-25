@@ -81,38 +81,70 @@ def add_heading_3(doc, text):
     r.font.color.rgb = RGBColor(0x1B, 0x36, 0x5D)
     return p
 
+def _add_inline_md_runs(p, text, base_size=9.5, base_color=None, bold=False, italic=False):
+    """Emit styled Word runs for **bold**, *italic*, `code`, and [label](url) links."""
+    if base_color is None:
+        base_color = RGBColor(0x33, 0x41, 0x55)
+    text = re.sub(r'\[([^\]]+)\]\([^)]+\)', r'\1', text)
+    tok_re = re.compile(r'(\*\*(?:(?!\*\*).)+\*\*|`[^`]+`|\*(?!\s)(?:`[^`]+`|[^*])+?(?<!\s)\*)')
+    pos = 0
+    for m in tok_re.finditer(text):
+        if m.start() > pos:
+            r = p.add_run(text[pos:m.start()].replace('`', ''))
+            r.font.name = 'Segoe UI'
+            r.font.size = Pt(base_size)
+            r.font.bold = bold
+            r.font.italic = italic
+            r.font.color.rgb = base_color
+        seg = m.group(0)
+        if seg.startswith('`'):
+            r = p.add_run(seg[1:-1])
+            r.font.name = 'Consolas'
+            r.font.size = Pt(max(8.0, base_size - 0.7))
+            r.font.bold = bold
+            r.font.italic = italic
+            r.font.color.rgb = RGBColor(0x0F, 0x17, 0x2A)
+        elif seg.startswith('**'):
+            _add_inline_md_runs(p, seg[2:-2], base_size=base_size, base_color=RGBColor(0x1E, 0x29, 0x3B), bold=True, italic=italic)
+        else:
+            _add_inline_md_runs(p, seg[1:-1], base_size=base_size, base_color=base_color, bold=bold, italic=True)
+        pos = m.end()
+    if pos < len(text):
+        r = p.add_run(text[pos:].replace('`', ''))
+        r.font.name = 'Segoe UI'
+        r.font.size = Pt(base_size)
+        r.font.bold = bold
+        r.font.italic = italic
+        r.font.color.rgb = base_color
+
+
 def add_paragraph(doc, text, bold_prefix=None, space_after=4):
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(0)
     p.paragraph_format.space_after = Pt(space_after)
     p.paragraph_format.line_spacing = 1.15
     if bold_prefix:
-        r_pre = p.add_run(bold_prefix)
-        r_pre.font.name = 'Segoe UI'
-        r_pre.font.size = Pt(9.5)
-        r_pre.font.bold = True
-        r_pre.font.color.rgb = RGBColor(0x1E, 0x29, 0x3B)
-    r = p.add_run(text)
-    r.font.name = 'Segoe UI'
-    r.font.size = Pt(9.5)
-    r.font.color.rgb = RGBColor(0x33, 0x41, 0x55)
+        _add_inline_md_runs(p, f"**{bold_prefix.strip()}** ", base_size=9.5, base_color=RGBColor(0x1E, 0x29, 0x3B))
+    _add_inline_md_runs(p, text, base_size=9.5)
     return p
 
-def add_bullet(doc, text, bold_prefix=None):
-    p = doc.add_paragraph(style='List Bullet')
+def add_bullet(doc, text, bold_prefix=None, indent_level=0, numbered=None):
+    p = doc.add_paragraph(style='List Bullet' if numbered is None else None)
+    if numbered is not None:
+        p.paragraph_format.left_indent = Inches(0.25 + indent_level * 0.22)
+        r_num = p.add_run(f"{numbered} ")
+        r_num.font.name = 'Segoe UI'
+        r_num.font.size = Pt(9.5)
+        r_num.font.bold = True
+        r_num.font.color.rgb = RGBColor(0x1B, 0x36, 0x5D)
+    elif indent_level > 0:
+        p.paragraph_format.left_indent = Inches(0.5 + (indent_level - 1) * 0.22)
     p.paragraph_format.space_before = Pt(0)
     p.paragraph_format.space_after = Pt(2)
     p.paragraph_format.line_spacing = 1.15
     if bold_prefix:
-        r_pre = p.add_run(bold_prefix)
-        r_pre.font.name = 'Segoe UI'
-        r_pre.font.size = Pt(9.5)
-        r_pre.font.bold = True
-        r_pre.font.color.rgb = RGBColor(0x1E, 0x29, 0x3B)
-    r = p.add_run(text)
-    r.font.name = 'Segoe UI'
-    r.font.size = Pt(9.5)
-    r.font.color.rgb = RGBColor(0x33, 0x41, 0x55)
+        _add_inline_md_runs(p, f"**{bold_prefix}**", base_size=9.5, base_color=RGBColor(0x1E, 0x29, 0x3B))
+    _add_inline_md_runs(p, text, base_size=9.5)
     return p
 
 def add_code_block(doc, code_text):
@@ -131,8 +163,9 @@ def add_code_block(doc, code_text):
     p.paragraph_format.space_before = Pt(0)
     p.paragraph_format.space_after = Pt(0)
     p.paragraph_format.line_spacing = 1.15
-    for line in code_text.strip().splitlines():
-        if p.text:
+    lines = code_text.strip("\r\n").splitlines()
+    for idx_l, line in enumerate(lines):
+        if idx_l > 0:
             p = cell.add_paragraph()
             p.paragraph_format.space_before = Pt(0)
             p.paragraph_format.space_after = Pt(0)
@@ -247,7 +280,7 @@ def add_data_table(doc, headers, rows, col_widths=None):
 
 def _clean_md(text):
     text = re.sub(r'\[([^\]]+)\]\([^)]+\)', r'\1', text)
-    return text.replace('**', '')
+    return text.replace('**', '').replace('`', '')
 
 
 def _render_inline_md_blocks(doc, lines, table_col_widths=None):
@@ -294,22 +327,35 @@ def _render_inline_md_blocks(doc, lines, table_col_widths=None):
                 widths = table_col_widths if (table_col_widths and len(table_col_widths) == len(tbl_rows[0])) else None
                 add_data_table(doc, tbl_rows[0], tbl_rows[1:], col_widths=widths)
             continue
-        elif re.match(r'^[-*]\s+\*\*([^*]+?)\*\*\s*(.*)$', s_line):
-            m = re.match(r'^[-*]\s+\*\*([^*]+?)\*\*\s*(.*)$', s_line)
-            label = m.group(1).rstrip(':')
-            rest = _clean_md(m.group(2).lstrip(': '))
-            add_bullet(doc, rest, bold_prefix=f"{label}: ")
-        elif re.match(r'^\d+\.\s+\*\*([^*]+?)\*\*\s*(.*)$', s_line):
-            m = re.match(r'^\d+\.\s+\*\*([^*]+?)\*\*\s*(.*)$', s_line)
-            label = m.group(1).rstrip(':')
-            rest = _clean_md(m.group(2).lstrip(': '))
-            add_bullet(doc, rest, bold_prefix=f"{label}: ")
-        elif s_line.startswith(('- ', '* ')):
-            add_bullet(doc, _clean_md(s_line[2:]))
-        elif re.match(r'^\d+\.\s+', s_line):
-            add_bullet(doc, _clean_md(s_line))
+        elif re.match(r'^[-*]\s+', s_line):
+            indent_lvl = max(0, (len(raw) - len(raw.lstrip(' '))) // 2)
+            body = s_line[2:].strip()
+            mb = re.match(r'^\*\*([^*]+?)\*\*(.*)$', body)
+            if mb:
+                lbl = mb.group(1)
+                rest = mb.group(2)
+                if rest.startswith(':'):
+                    add_bullet(doc, rest[1:].lstrip(), bold_prefix=f"{lbl.rstrip(':')}: ", indent_level=indent_lvl)
+                else:
+                    add_bullet(doc, rest.lstrip(), bold_prefix=f"{lbl} ", indent_level=indent_lvl)
+            else:
+                add_bullet(doc, body, indent_level=indent_lvl)
+        elif re.match(r'^(\d+\.)\s+', s_line):
+            indent_lvl = max(0, (len(raw) - len(raw.lstrip(' '))) // 2)
+            mn = re.match(r'^(\d+\.)\s+(.*)$', s_line)
+            num_tok, body = mn.group(1), mn.group(2).strip()
+            mb = re.match(r'^\*\*([^*]+?)\*\*(.*)$', body)
+            if mb:
+                lbl = mb.group(1)
+                rest = mb.group(2)
+                if rest.startswith(':'):
+                    add_bullet(doc, rest[1:].lstrip(), bold_prefix=f"{lbl.rstrip(':')}: ", indent_level=indent_lvl, numbered=num_tok)
+                else:
+                    add_bullet(doc, rest.lstrip(), bold_prefix=f"{lbl} ", indent_level=indent_lvl, numbered=num_tok)
+            else:
+                add_bullet(doc, body, indent_level=indent_lvl, numbered=num_tok)
         else:
-            add_paragraph(doc, _clean_md(s_line))
+            add_paragraph(doc, s_line)
         idx += 1
 
     if code_buf:
@@ -366,7 +412,7 @@ def parse_markdown_to_docx(md_path, docx_path):
         if not lines:
             continue
         sec_title = lines[0].strip()
-        add_heading_1(doc, sec_title)
+        add_heading_1(doc, _clean_md(sec_title))
         col_w = [1.8, 1.2, 0.9, 1.1, 2.0] if 'Verification Matrix' in sec_title else None
         _render_inline_md_blocks(doc, lines[1:], table_col_widths=col_w)
 
@@ -391,9 +437,11 @@ if __name__ == '__main__':
 
     with open(md_source, 'r', encoding='utf-8') as f:
         content = f.read()
-    normalized = content.replace('\r\n', '\n')
-    with open(md_source, 'w', encoding='utf-8', newline='\n') as f:
-        f.write(normalized)
+    if '\r\n' in content:
+        tmp_md = f"{md_source}.tmp.{os.getpid()}"
+        with open(tmp_md, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(content.replace('\r\n', '\n'))
+        os.replace(tmp_md, md_source)
 
     parse_markdown_to_docx(md_source, local_docx)
 

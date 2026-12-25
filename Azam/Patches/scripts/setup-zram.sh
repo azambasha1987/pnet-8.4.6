@@ -9,10 +9,12 @@ export PATH="/usr/sbin:/sbin:/usr/bin:/bin:${PATH:-}"
 
 INSTALL_DEPS=0
 DRY_RUN=0
+CHECK_MODE=0
 for arg in "$@"; do
     case "$arg" in
         --install-deps) INSTALL_DEPS=1 ;;
-        --dry-run|--check) DRY_RUN=1 ;;
+        --dry-run) DRY_RUN=1 ;;
+        --check) DRY_RUN=1; CHECK_MODE=1 ;;
     esac
 done
 
@@ -39,7 +41,7 @@ MEM_TOTAL_MB=$((MEM_TOTAL_KB / 1024))
 ZRAM_PCT=50
 if [ "$MEM_TOTAL_MB" -gt 65536 ]; then
     ZRAM_PCT=$(( (32768 * 100) / MEM_TOTAL_MB ))
-    [ "$ZRAM_PCT" -lt 10 ] && ZRAM_PCT=10
+    [ "$ZRAM_PCT" -lt 1 ] && ZRAM_PCT=1
 fi
 
 # Support systemd-zram-generator if active/installed cleanly
@@ -54,7 +56,9 @@ swap-priority = 100
 "
     _tmp_gen="$(mktemp)"
     printf '%s' "$DESIRED_GEN" > "$_tmp_gen"
+    GEN_DRIFT=0
     if [ ! -f "$GEN_CONF" ] || ! cmp -s "$_tmp_gen" "$GEN_CONF" 2>/dev/null; then
+        GEN_DRIFT=1
         if [ "$DRY_RUN" -eq 1 ]; then
             echo "[DRY-RUN] Would update $GEN_CONF for systemd-zram-generator."
         else
@@ -62,19 +66,31 @@ swap-priority = 100
             mv -f "$_tmp_gen" "$GEN_CONF"
             _tmp_gen=""
             systemctl daemon-reload
-            systemctl restart systemd-zram-setup@zram0.service 2>/dev/null || true
+            systemctl restart systemd-zram-setup@zram0.service || {
+                echo "[WARN] Failed to restart systemd-zram-setup@zram0.service" >&2
+                exit 1
+            }
         fi
     fi
     [ -n "${_tmp_gen:-}" ] && rm -f "$_tmp_gen"
     _tmp_sys="$(mktemp)"
     printf '%s' "$DESIRED_SYSCTL" > "$_tmp_sys"
-    if [ "$DRY_RUN" -eq 0 ] && { [ ! -f "$ZRAM_SYSCTL" ] || ! cmp -s "$_tmp_sys" "$ZRAM_SYSCTL" 2>/dev/null; }; then
-        chmod 0644 "$_tmp_sys"
-        mv -f "$_tmp_sys" "$ZRAM_SYSCTL"
-        _tmp_sys=""
-        sysctl -p "$ZRAM_SYSCTL" >/dev/null 2>&1 || true
+    SYS_DRIFT=0
+    if [ ! -f "$ZRAM_SYSCTL" ] || ! cmp -s "$_tmp_sys" "$ZRAM_SYSCTL" 2>/dev/null; then
+        SYS_DRIFT=1
+        if [ "$DRY_RUN" -eq 0 ]; then
+            chmod 0644 "$_tmp_sys"
+            mv -f "$_tmp_sys" "$ZRAM_SYSCTL"
+            _tmp_sys=""
+            sysctl -p "$ZRAM_SYSCTL" >/dev/null 2>&1 || true
+        else
+            echo "[DRY-RUN] Would update $ZRAM_SYSCTL."
+        fi
     fi
     [ -n "${_tmp_sys:-}" ] && rm -f "$_tmp_sys"
+    if [ "$CHECK_MODE" -eq 1 ] && { [ "$GEN_DRIFT" -eq 1 ] || [ "$SYS_DRIFT" -eq 1 ]; }; then
+        exit 1
+    fi
     echo "[+] ZRAM managed via systemd-zram-generator (${MAX_MB} MB max, zstd)."
     exit 0
 fi
@@ -132,6 +148,10 @@ rm -f "$_tmp_sys2"
 
 if [ "$DRY_RUN" -eq 1 ]; then
     [ "$CFG_CHANGED" -eq 1 ] && echo "[DRY-RUN] Would update /etc/default/zramswap (${ZRAM_PCT}% RAM, ${COMP_ALGO})." || echo "[UPSTREAM RESOLVED] /etc/default/zramswap already optimal."
+    [ "$SYSCTL_CHANGED" -eq 1 ] && echo "[DRY-RUN] Would update $ZRAM_SYSCTL." || true
+    if [ "$CHECK_MODE" -eq 1 ] && { [ "$CFG_CHANGED" -eq 1 ] || [ "$SYSCTL_CHANGED" -eq 1 ]; }; then
+        exit 1
+    fi
     exit 0
 fi
 

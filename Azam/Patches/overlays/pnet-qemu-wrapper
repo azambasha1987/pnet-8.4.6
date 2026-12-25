@@ -19,11 +19,24 @@ SELF_PATH="$0"
 SELF_REAL="$(readlink -f "$SELF_PATH" 2>/dev/null || printf '%s' "$SELF_PATH")"
 BIN_DIR="$(dirname "$SELF_PATH")"
 
+if [ -n "${_PNET_QEMU_WRAPPED:-}" ]; then
+    for cand in "${BIN_DIR}/${PROG}.real" "/usr/bin/${PROG}.real"; do
+        if [ -x "$cand" ] && [ ! -d "$cand" ]; then
+            cand_real="$(readlink -f "$cand" 2>/dev/null || printf '%s' "$cand")"
+            if [ "$cand_real" != "$SELF_REAL" ]; then
+                exec "$cand" "$@"
+            fi
+        fi
+    done
+    printf 'pnet-qemu-wrapper: real binary not found for nested invocation of %s\n' "$PROG" >&2
+    exit 127
+fi
+
 REAL_BIN=""
 for cand in "${BIN_DIR}/${PROG}.real" "/usr/bin/${PROG}.real" "/usr/bin/${PROG}"; do
     if [ -x "$cand" ] && [ ! -d "$cand" ]; then
         cand_real="$(readlink -f "$cand" 2>/dev/null || printf '%s' "$cand")"
-        if [ "$cand_real" != "$SELF_REAL" ] && [ -z "${_PNET_QEMU_WRAPPED:-}" ]; then
+        if [ "$cand_real" != "$SELF_REAL" ]; then
             REAL_BIN="$cand"
             break
         fi
@@ -283,6 +296,10 @@ for arg in "$@"; do
         esac
         prev=""
         continue
+    elif [ "$prev" = "-accel" ]; then
+        [[ "$arg_lc" == "tcg" || "$arg_lc" == tcg,* ]] && IS_TCG=1
+        prev=""
+        continue
     elif [ "$prev" = "-machine" ] || [ "$prev" = "-M" ]; then
         MACHINE_SEEN=1
         [[ "$arg_lc" == *"accel=tcg"* ]] && IS_TCG=1
@@ -308,6 +325,9 @@ for arg in "$@"; do
         -display=*) IS_GRAPHICAL=1 ;;
         -vnc|-vnc=*|-spice|-spice=*) IS_GRAPHICAL=1 ;;
         -nographic) HAS_NOGRAPHIC=1 ;;
+        -no-kvm) IS_TCG=1 ;;
+        -accel) prev="-accel" ;;
+        -accel=tcg|-accel=tcg,*) IS_TCG=1 ;;
         -daemonize) HAS_DAEMONIZE=1 ;;
         -machine|-M) prev="$narg" ;;
         -machine=*|-M=*)
@@ -372,7 +392,7 @@ _fs_supports_odirect() {
     fi
     [ -z "$fpath" ] && return 1
     case "$fpath" in
-        nbd:*|rbd:*|iscsi:*|http:*|https:*|gluster:*|sheepdog:*) return 1 ;;
+        nbd:*|rbd:*|iscsi:*|http:*|https:*|gluster:*|sheepdog:*|fat:*|vvfat:*|null-co:*|null-aio:*|json:*|blkdebug:*|zeroinit:*) return 1 ;;
     esac
     if [[ "$fpath" == */* ]]; then
         dir="${fpath%/*}"
@@ -465,8 +485,12 @@ _maybe_rewrite_nic() {
     fi
     # Disable virtio-net hardware TX checksum / GSO offload so Linux/appliance guests compute
     # valid software TCP/UDP checksums before frames cross userspace switches (Cat9Kv / IOL).
-    if [[ "$dev_lc" =~ ^(driver=)?virtio-net-pci(,.*)?$ ]] && [[ "$dev_lc" != *"csum="* ]]; then
-        dev="${dev},csum=off,gso=off"
+    if [[ "$dev_lc" =~ ^(driver=)?virtio-net-pci(,.*)?$ ]] && [[ ! "$dev_lc" =~ (^|,)csum= ]]; then
+        if [[ "$dev_lc" =~ (^|,)gso= ]]; then
+            dev="${dev},csum=off"
+        else
+            dev="${dev},csum=off,gso=off"
+        fi
     fi
     printf '%s' "$dev"
 }
@@ -532,7 +556,7 @@ _transform_netdev() {
             allow_vhost=1
         fi
         # Strip upstream/stale vhost=* on non-virtio NICs so e1000 never spawns unused vhost-* kthreads
-        net=$(printf '%s' "$net" | sed -E 's/,?vhost=[^,]+//gi; s/^,//')
+        net=$(printf '%s' "$net" | sed -E 's/,?(vhost|vhostforce)=[^,]+//gi; s/^,//')
         if [ "$allow_vhost" -eq 1 ]; then
             net="${net},vhost=on"
         fi
@@ -547,7 +571,8 @@ _transform_cpu() {
     if [ "$IS_X86" -eq 1 ] && [ "$HAS_KVM" -eq 1 ] && [ "$IS_TCG" -eq 0 ] \
        && [[ "$clc" != *"help"* ]]; then
         if [[ "$clc" == "host" || "$clc" == host,* ]] \
-           && [[ "$clc" != *"+invtsc"* && "$clc" != *"invtsc=on"* ]]; then
+           && [[ "$clc" != *"+invtsc"* && "$clc" != *"invtsc=on"* && "$clc" != *"-invtsc"* && "$clc" != *"invtsc=off"* ]] \
+           && [[ "$clc" != *"migratable=on"* ]]; then
             if [[ "$clc" == *"migratable="* ]]; then
                 cpu="${cpu},+invtsc"
             else
@@ -926,7 +951,7 @@ fi
 if [ "$IS_ISE" -eq 1 ] && [ -x /usr/local/bin/pnet-fix-ise-virtio.py ]; then
     _ise_base=""
     if [ -f "$PWD/virtioa.qcow2" ] && command -v qemu-img >/dev/null 2>&1; then
-        _ise_base=$(qemu-img info "$PWD/virtioa.qcow2" 2>/dev/null | sed -n 's/^backing file: *//p' | head -n1 || true)
+        _ise_base=$(qemu-img info "$PWD/virtioa.qcow2" 2>/dev/null | sed -n 's/^backing file: *//p' | head -n1 | sed 's/ (actual path: .*)$//' || true)
     fi
     if [ -n "$_ise_base" ] && [ -f "$_ise_base" ] && [ ! -f "$(dirname "$_ise_base")/.pnet-virtio-initrd" ]; then
         /usr/bin/python3 /usr/local/bin/pnet-fix-ise-virtio.py --image "$_ise_base" --quiet >/dev/null 2>&1 || true

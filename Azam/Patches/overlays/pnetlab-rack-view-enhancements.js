@@ -122,21 +122,28 @@
   }
 
   window.__pnqRkOpenTab = function (rawSvg) {
-    var pal = getActivePalette();
-    var svgHtml = rawSvg || '';
+    var svgHtml = '';
     try {
       var liveSvg = document.querySelector('#pnq-rack-panel .pnq-rack-canvas svg');
       if (liveSvg) svgHtml = buildThemedSvgString(liveSvg);
+      else if (rawSvg) {
+        var doc = new DOMParser().parseFromString(String(rawSvg), 'image/svg+xml');
+        doc.querySelectorAll('script,foreignObject,iframe,object,embed').forEach(function (el) { el.remove(); });
+        doc.querySelectorAll('*').forEach(function (el) {
+          Array.from(el.attributes).forEach(function (a) {
+            if (/^on/i.test(a.name) || (/^(?:xlink:)?href$/i.test(a.name) && /^\s*(?:javascript|data):/i.test(a.value))) {
+              el.removeAttribute(a.name);
+            }
+          });
+        });
+        svgHtml = new XMLSerializer().serializeToString(doc.documentElement);
+      }
     } catch (_) {}
-    var w = window.open('', '_blank');
-    if (w) {
-      w.document.write(
-        '<!doctype html><title>Rack View</title><body style="margin:0;background:' +
-        pal.canvas + ';color:' + pal.text + ';display:flex;justify-content:center;padding:24px;">' +
-        svgHtml + '</body>'
-      );
-      w.document.close();
-    }
+    if (!svgHtml) return;
+    var blob = new Blob([svgHtml], { type: 'image/svg+xml;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    window.open(url, '_blank', 'noopener,noreferrer');
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
   };
 
   function ensureCss() {
@@ -465,6 +472,8 @@
       var applyBtn = panel.querySelector('.pnq-pp-paint');
       if (ta && applyBtn && Object.keys(mapped).length) {
         ta.value = JSON.stringify(mapped, null, 2);
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+        ta.dispatchEvent(new Event('change', { bubbles: true }));
         applyBtn.click();
       }
     };
@@ -479,6 +488,8 @@
       var applyBtn = panel.querySelector('.pnq-pp-paint');
       if (ta && applyBtn) {
         ta.value = '{}';
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+        ta.dispatchEvent(new Event('change', { bubbles: true }));
         applyBtn.click();
       }
     };

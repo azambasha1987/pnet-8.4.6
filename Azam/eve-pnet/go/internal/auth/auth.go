@@ -173,12 +173,25 @@ func (p *PolicyStore) Load() error {
 	return nil
 }
 
-// Save atomically writes policy rules to disk.
+func clonePolicyMap(src map[string]ConsolePolicyEntry) map[string]ConsolePolicyEntry {
+	dst := make(map[string]ConsolePolicyEntry, len(src))
+	for k, v := range src {
+		pc := make(map[string]Mode, len(v.Protocols))
+		for pk, pv := range v.Protocols {
+			pc[pk] = pv
+		}
+		v.Protocols = pc
+		dst[k] = v
+	}
+	return dst
+}
+
+// Save atomically writes policy rules to disk from a deep-cloned snapshot.
 func (p *PolicyStore) Save() error {
 	p.mu.RLock()
 	snap := map[string]any{
-		"users": p.Users,
-		"roles": p.Roles,
+		"users": clonePolicyMap(p.Users),
+		"roles": clonePolicyMap(p.Roles),
 	}
 	p.mu.RUnlock()
 	return common.AtomicWriteJSON(p.path, snap, 0o640)
@@ -258,23 +271,35 @@ func (p *PolicyStore) SetPolicy(scope, target string, entry ConsolePolicyEntry, 
 	entry.UpdatedBy = actor
 	entry.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 
-	p.mu.Lock()
-	if scope == "role" {
-		p.Roles[strings.ToLower(target)] = entry
-	} else {
-		p.Users[target] = entry
+	if scope != "role" && scope != "user" {
+		return errors.New("policy scope must be 'user' or 'role'")
 	}
+	p.mu.Lock()
+	usersClone := clonePolicyMap(p.Users)
+	rolesClone := clonePolicyMap(p.Roles)
+	if scope == "role" {
+		rolesClone[strings.ToLower(target)] = entry
+	} else {
+		usersClone[target] = entry
+	}
+	snap := map[string]any{"users": usersClone, "roles": rolesClone}
+	if err := common.AtomicWriteJSON(p.path, snap, 0o640); err != nil {
+		p.mu.Unlock()
+		return err
+	}
+	p.Users = usersClone
+	p.Roles = rolesClone
 	p.mu.Unlock()
-	return p.Save()
+	return nil
 }
 
-// Snapshot returns a copy of all configured policies for admin inspection.
+// Snapshot returns a deep copy of all configured policies for admin inspection.
 func (p *PolicyStore) Snapshot() map[string]any {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return map[string]any{
-		"users": p.Users,
-		"roles": p.Roles,
+		"users": clonePolicyMap(p.Users),
+		"roles": clonePolicyMap(p.Roles),
 	}
 }
 

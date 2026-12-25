@@ -562,7 +562,9 @@ export function initLinkHoverHUD() {
     });
   }
 
+  let heartbeatSeq = 0;
   function stopHeartbeat() {
+    heartbeatSeq += 1;
     if (activeHeartbeat) {
       const id = activeHeartbeat;
       activeHeartbeat = null;
@@ -577,16 +579,25 @@ export function initLinkHoverHUD() {
   function startHeartbeat(nodeObj, ifIdx, el) {
     stopHeartbeat();
     if (!nodeObj || Number(nodeObj.status) !== 2 || !nodeObj.session || Number(nodeObj.cluster_host || 0) !== 0 || window.LOCK) return;
+    const mySeq = heartbeatSeq;
     const tap = `vunl${nodeObj.session}_${ifIdx}`;
     apiJSON('/api/ext/bpf/start', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ interface: tap, link_key: tap, expression: 'ip or arp', color: '#38bdf8', timeout_ms: 8000 }),
     }).then((r) => {
-      if (r?.data?.id && (activeEdgeId || pinnedCards.size)) {
-        activeHeartbeat = r.data.id;
-        el.querySelectorAll('.ep-lh-arr').forEach((a) => a.classList.add('is-pulse'));
+      const rid = r?.data?.id;
+      if (!rid) return;
+      if (mySeq !== heartbeatSeq || (!activeEdgeId && !pinnedCards.size)) {
+        apiJSON('/api/ext/bpf/stop', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: rid }),
+        }).catch(() => {});
+        return;
       }
+      activeHeartbeat = rid;
+      el.querySelectorAll('.ep-lh-arr').forEach((a) => a.classList.add('is-pulse'));
     }).catch(() => {});
   }
 
@@ -878,11 +889,12 @@ export function initLinkHoverHUD() {
       refBtn.classList.add('is-spin');
       purgeNodeCaches(srcId);
       if (!isBridge) purgeNodeCaches(dstId);
+      const probeSig = isPinned ? undefined : activeAbort?.signal;
       await Promise.all([
         ensureNodeConfigParsed(srcId),
         !isBridge ? ensureNodeConfigParsed(dstId) : Promise.resolve(),
-        fetchLiveProbe(epTop.node, epTop.ifIdx, '', true, activeAbort?.signal),
-        !isBridge ? fetchLiveProbe(epBot.node, epBot.ifIdx, '', true, activeAbort?.signal) : Promise.resolve(),
+        fetchLiveProbe(epTop.node, epTop.ifIdx, '', true, probeSig),
+        !isBridge ? fetchLiveProbe(epBot.node, epBot.ifIdx, '', true, probeSig) : Promise.resolve(),
       ]);
       refBtn.classList.remove('is-spin');
       renderHudInto(containerEl, edgeId, isPinned);

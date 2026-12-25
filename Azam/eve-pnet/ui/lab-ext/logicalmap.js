@@ -144,13 +144,13 @@ export async function openLogicalMapModal() {
         if (moved) { moved = false; return; }
         if (hs.kind === 'custom' && hs.url) {
           const u = String(hs.url).trim();
-          if (!/^https?:\/\//i.test(u)) {
-            msg.textContent = 'Blocked non-HTTP(S) URL scheme.';
+          if (!/^(https?|telnet|ssh|rdp|vnc|spice):\/\//i.test(u)) {
+            msg.textContent = 'Blocked unsupported URL scheme.';
             return;
           }
           window.open(u, '_blank', 'noopener,noreferrer');
         } else if (hs.kind === 'node') {
-          window.open(`/console/console.html?node=${encodeURIComponent(hs.node_id)}`, '_blank');
+          window.open(`/console/console.html?nodes=${encodeURIComponent(hs.node_id)}`, '_blank');
         }
       };
       stage.appendChild(box);
@@ -211,10 +211,10 @@ export async function openLogicalMapModal() {
           const url = editor.querySelector('#ep-hs-url').value.trim();
           hs = { kind: 'custom', url, label: lblVal || 'Link', x: pendingCoords.x, y: pendingCoords.y, width: 16, height: 8 };
         }
+        await saveHotspots([...(activeTab.hotspots || []), hs]);
         editor.style.display = 'none';
         addMode = null;
         msg.textContent = '';
-        await saveHotspots([...(activeTab.hotspots || []), hs]);
       } catch (e) {
         msg.textContent = 'Error: ' + (e.message || e);
       }
@@ -252,9 +252,13 @@ export async function openLogicalMapModal() {
   bar.querySelector('#ep-lm-file').onchange = async (ev) => {
     const f = ev.target.files && ev.target.files[0];
     if (!f) return;
-    const title = bar.querySelector('#ep-lm-title').value.trim() || f.name.replace(/\.[^.]+$/, '');
-    await apiJSON(`/api/ext/logicalmap/upload?title=${encodeURIComponent(title)}`, { method: 'POST', body: f });
-    await refresh();
+    try {
+      const title = bar.querySelector('#ep-lm-title').value.trim() || f.name.replace(/\.[^.]+$/, '');
+      await apiJSON(`/api/ext/logicalmap/upload?title=${encodeURIComponent(title)}`, { method: 'POST', body: f });
+      await refresh();
+    } catch (e) {
+      msg.textContent = 'Upload failed: ' + (e.message || e);
+    }
   };
   bar.querySelector('#ep-lm-add-node').onclick = () => {
     addMode = 'node';
@@ -284,12 +288,16 @@ export async function openLogicalMapModal() {
     delArmed = false;
     delBtn.textContent = 'Delete Tab';
     delBtn.classList.remove('ep-btn-warn');
-    await apiJSON('/api/ext/logicalmap/delete_tab', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tab_id: activeTab.tab_id }),
-    });
-    await refresh();
+    try {
+      await apiJSON('/api/ext/logicalmap/delete_tab', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tab_id: activeTab.tab_id }),
+      });
+      await refresh();
+    } catch (e) {
+      msg.textContent = 'Delete failed: ' + (e.message || e);
+    }
   };
 
   // Update LED statuses in-place every 5s without refetching diagram image bytes.

@@ -118,7 +118,7 @@ def _get_active_lab_refs():
     for pid_dir in glob.glob("/proc/[0-9]*"):
         try:
             with open(os.path.join(pid_dir, "cmdline"), "rb") as f:
-                raw = f.read(8192)
+                raw = f.read(65536)
             if not raw:
                 continue
             parts = [p.decode("utf-8", errors="ignore") for p in raw.split(b"\x00") if p]
@@ -228,12 +228,11 @@ def find_orphan_candidates():
         if name in active_ifaces or pod in active_pods:
             continue
         members = _brif_members(name)
-        # Bridge is an orphan candidate only if every attached port (if any) is either
-        # an orphaned TAP we already verified unheld, or a PNetLab vxp* VXLAN overlay.
-        # Any live TAP, veth (container port), or unknown port keeps the bridge protected.
+        # Protect any bridge carrying a live TAP, veth, vxlan (vxp*), or unknown port.
+        # Standalone orphaned vxp* interfaces without a live bridge are handled separately.
         non_orphan_ports = [
             p for p in members
-            if p not in orphan_tap_names and not VXLAN_IF_RE.match(p)
+            if p not in orphan_tap_names
         ]
         if non_orphan_ports:
             continue
@@ -295,11 +294,22 @@ def _load_state(path):
 
 
 def _save_state(path, state):
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
     tmp = f"{path}.tmp.{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2, sort_keys=True)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=2, sort_keys=True)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
 
 
 def _cand_key(item):
@@ -451,12 +461,17 @@ def find_master_iol_orphans(db_path=PNETLAB_DB):
         try:
             pid = int(pid_str)
             with open(os.path.join(pid_dir, "cmdline"), "rb") as f:
-                raw = f.read(8192)
+                raw = f.read(65536)
             parts = [p.decode("utf-8", errors="ignore") for p in raw.split(b"\x00") if p]
             if not parts:
                 continue
             joined = " ".join(parts)
-            is_iol = bool(IOL_PROC_RE.search(parts[0]) or "iol_wrapper" in joined or "i86bi_" in joined)
+            exe_base = os.path.basename(parts[0])
+            try:
+                exe_real = os.path.basename(os.readlink(os.path.join(pid_dir, "exe")))
+            except OSError:
+                exe_real = ""
+            is_iol = bool(IOL_PROC_RE.search(exe_base) or (exe_real and IOL_PROC_RE.search(exe_real)))
             if not is_iol:
                 continue
             try:
@@ -622,6 +637,7 @@ def main():
                 check_mode=args.check,
                 immediate=args.immediate,
                 min_age=max(0, args.min_age),
+                state_file=args.state_file if args.state_file != STATE_FILE else MASTER_STATE_FILE,
             )
 
     return run_sweep(

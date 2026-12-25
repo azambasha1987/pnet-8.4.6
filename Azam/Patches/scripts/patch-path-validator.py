@@ -264,7 +264,7 @@ def main():
 
     target = TARGET_BINARY
     for arg in sys.argv[1:]:
-        if not arg.startswith("-") and os.path.isfile(arg):
+        if not arg.startswith("-"):
             target = arg
             break
 

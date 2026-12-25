@@ -60,8 +60,14 @@ for ARG in "$@"; do
         -n|--net)
             HAS_NET=1
             ;;
-        -u|-U|-i|-p|-r|-w|-G|-S|-C|-F|--user|--pid|--ipc|--uts|--cgroup|--root|--wd|--setuid|--setgid)
+        -r|-w|-G|-S|--root|--wd|--setuid|--setgid)
             EXPECT_ARG="other"
+            ;;
+        --)
+            CMD_IDX=$((IDX + 1))
+            break
+            ;;
+        -u|-U|-i|-p|-C|-F|--user|--user=*|--pid|--pid=*|--ipc|--ipc=*|--uts|--uts=*|--cgroup|--cgroup=*)
             ;;
         -*)
             case "$ARG" in
@@ -97,35 +103,9 @@ if [ "$CMD_IDX" -gt 0 ]; then
     done
 fi
 
-# Fix 1: Handle Docker bridge `eth0` UP -> rename to `mgmt*` without EBUSY
-case "$CMD_STR" in
-    *"ip link set dev eth0 name mgmt"*|*"ip link set eth0 name mgmt"*)
-        if [ -n "$TARGET_PID" ] && [ "$HAS_NET" -eq 1 ]; then
-            NEW_NAME=""
-            PREV=""
-            for TOK in $CMD_STR; do
-                if [ "$PREV" = "name" ]; then
-                    NEW_NAME="$TOK"
-                    break
-                fi
-                PREV="$TOK"
-            done
-            WAS_UP=0
-            if "$REAL_NSENTER" -t "$TARGET_PID" -n ip link show dev eth0 2>/dev/null | grep -q '[,<]UP[,>]'; then
-                WAS_UP=1
-                "$REAL_NSENTER" -t "$TARGET_PID" -n ip link set dev eth0 down >/dev/null 2>&1 || true
-            fi
-            RC=0
-            "$REAL_NSENTER" "$@" || RC=$?
-            if [ "$RC" -eq 0 ] && [ "$WAS_UP" -eq 1 ] && [ -n "$NEW_NAME" ]; then
-                "$REAL_NSENTER" -t "$TARGET_PID" -n ip link set dev "$NEW_NAME" up >/dev/null 2>&1 || true
-            fi
-            exit "$RC"
-        fi
-        ;;
-esac
-
-# Fix 2: Minimal container missing `ip` when nsenter enters mount + net namespace (`-m -n`)
+# Fix 2 first: Minimal container missing `ip` when nsenter enters mount + net namespace (`-m -n`).
+# Rebuilds argv strictly before CMD_IDX/`--`, stripping `m` from single or combined short flags.
+USE_STRIPPED=0
 if [ -n "$TARGET_PID" ] && [ "$HAS_MOUNT" -eq 1 ] && [ "$HAS_NET" -eq 1 ]; then
     _STRIP_MNT=0
     case "$(basename -- "$CMD_BIN" 2>/dev/null || echo "$CMD_BIN")" in
@@ -139,22 +119,71 @@ if [ -n "$TARGET_PID" ] && [ "$HAS_MOUNT" -eq 1 ] && [ "$HAS_NET" -eq 1 ]; then
             ;;
     esac
     if [ "$_STRIP_MNT" -eq 1 ] && [ -d "/proc/$TARGET_PID/root" ] && [ ! -x "/proc/$TARGET_PID/root/sbin/ip" ] && [ ! -x "/proc/$TARGET_PID/root/usr/sbin/ip" ]; then
-        # Strip mount flags (-m/--mount) while preserving net flags and remaining argv
-        set -- "$REAL_NSENTER" "$@"
+        USE_STRIPPED=1
         TOTAL=$#
-        I=1
-        while [ "$I" -le "$TOTAL" ]; do
+        I=0
+        IN_CMD=0
+        OPT_STOP=$((CMD_IDX > 0 ? CMD_IDX : TOTAL + 1))
+        while [ "$I" -lt "$TOTAL" ]; do
+            I=$((I + 1))
             CUR="$1"
             shift
-            case "$CUR" in
-                -m|--mount|--mount=*) ;;
-                -mn|-nm) set -- "$@" "-n" ;;
-                *) set -- "$@" "$CUR" ;;
-            esac
-            I=$((I + 1))
+            if [ "$IN_CMD" -eq 0 ] && [ "$I" -lt "$OPT_STOP" ]; then
+                case "$CUR" in
+                    --)
+                        IN_CMD=1
+                        set -- "$@" "$CUR"
+                        ;;
+                    -m|--mount|--mount=*)
+                        ;;
+                    -[!-]*m*)
+                        STRIPPED="$(printf '%s' "$CUR" | tr -d 'm')"
+                        [ "$STRIPPED" != "-" ] && set -- "$@" "$STRIPPED"
+                        ;;
+                    *)
+                        set -- "$@" "$CUR"
+                        ;;
+                esac
+            else
+                IN_CMD=1
+                set -- "$@" "$CUR"
+            fi
         done
-        exec "$@"
     fi
 fi
+
+# Fix 1: Handle Docker bridge `eth0` UP -> rename to `mgmt*` without EBUSY (restores eth0 UP if rename fails)
+case "$CMD_STR" in
+    *"ip link set dev eth0 name mgmt"*|*"ip link set eth0 name mgmt"*)
+        if [ -n "$TARGET_PID" ] && [ "$HAS_NET" -eq 1 ]; then
+            NEW_NAME=""
+            PREV=""
+            set -f
+            for TOK in $CMD_STR; do
+                if [ "$PREV" = "name" ]; then
+                    NEW_NAME="$(printf '%s' "$TOK" | sed 's/[;&|"'\'' ].*$//')"
+                    break
+                fi
+                PREV="$TOK"
+            done
+            set +f
+            WAS_UP=0
+            if "$REAL_NSENTER" -t "$TARGET_PID" -n ip link show dev eth0 2>/dev/null | grep -q '[,<]UP[,>]'; then
+                WAS_UP=1
+                "$REAL_NSENTER" -t "$TARGET_PID" -n ip link set dev eth0 down >/dev/null 2>&1 || true
+            fi
+            RC=0
+            "$REAL_NSENTER" "$@" || RC=$?
+            if [ "$WAS_UP" -eq 1 ]; then
+                if [ "$RC" -eq 0 ] && [ -n "$NEW_NAME" ]; then
+                    "$REAL_NSENTER" -t "$TARGET_PID" -n ip link set dev "$NEW_NAME" up >/dev/null 2>&1 || true
+                else
+                    "$REAL_NSENTER" -t "$TARGET_PID" -n ip link set dev eth0 up >/dev/null 2>&1 || true
+                fi
+            fi
+            exit "$RC"
+        fi
+        ;;
+esac
 
 exec "$REAL_NSENTER" "$@"

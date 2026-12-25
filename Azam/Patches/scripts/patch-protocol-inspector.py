@@ -95,7 +95,7 @@ def patch_lab_shell(root="/", dry_run=False, check_mode=False):
     call_re = re.compile(
         r'(?P<lbl>label:"Protocol Inspector"[^}]*?onSelect:\(\)=>)(?P<fn>[A-Za-z_$][\w$]*)\("action-protoinspect",(?P<a1>[A-Za-z_$][\w$]*),(?P<a2>[A-Za-z_$][\w$]*)\)'
     )
-    edge_var_re = re.compile(r'onSelect:\(\)=>g9\((?P<m>[A-Za-z_$][\w$]*)\)')
+    edge_var_re = re.compile(r'onSelect:\(\)=>[A-Za-z_$][\w$]*\((?P<m>[A-Za-z_$][\w$]*)\)')
 
     all_ok = True
     for bpath in bundles:
@@ -109,7 +109,11 @@ def patch_lab_shell(root="/", dry_run=False, check_mode=False):
             if m_wy and m_call:
                 ctx = new_txt[max(0, m_call.start() - 250):m_call.start()]
                 m_ev = edge_var_re.search(ctx)
-                edge_var = m_ev.group("m") if m_ev else "m"
+                if not m_ev:
+                    log(f"Skipping {bpath}: could not resolve edge variable for Protocol Inspector netid.", "WARN")
+                    all_ok = False
+                    continue
+                edge_var = m_ev.group("m")
                 v_m = re.search(r'([A-Za-z_$][\w$]*)\.setAttribute\("data-dst"', m_wy.group("head"))
                 dom_var = v_m.group(1) if v_m else "L"
                 wy_repl = (
@@ -619,8 +623,8 @@ def patch_prototracer_and_decode(root="/", dry_run=False, check_mode=False):
                 nd = nd.replace(
                     'if otype == 1 and len(pkt) >= b + 20:                 # Hello',
                     'if otype == 1 and ver == 3 and len(pkt) >= b + 20:\n'
-                    '            hello = struct.unpack_from("!H", pkt, b + 6)[0]\n'
-                    '            dead = struct.unpack_from("!H", pkt, b + 8)[0]\n'
+                    '            hello = struct.unpack_from("!H", pkt, b + 8)[0]\n'
+                    '            dead = struct.unpack_from("!H", pkt, b + 10)[0]\n'
                     '            dr = socket.inet_ntop(socket.AF_INET, pkt[b + 12:b + 16])\n'
                     '            bdr = socket.inet_ntop(socket.AF_INET, pkt[b + 16:b + 20])\n'
                     '            fields.update({"hello_interval": hello, "dead_interval": dead, "DR": dr, "BDR": bdr})\n'

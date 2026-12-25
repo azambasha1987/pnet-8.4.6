@@ -6,10 +6,15 @@
 set -u
 
 BIN_NAME="$(basename "$0")"
+BIN_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo /usr/bin)"
 REAL_QEMU_DIR="${EVE_PNET_REAL_QEMU_DIR:-/usr/bin}"
-REAL_QEMU="${REAL_QEMU_DIR}/${BIN_NAME}"
-if [ ! -x "$REAL_QEMU" ]; then
-    REAL_QEMU="${REAL_QEMU_DIR}/qemu-system-x86_64"
+if [ -x "${BIN_DIR}/${BIN_NAME}.real" ] && [ "${BIN_DIR}/${BIN_NAME}.real" != "$0" ]; then
+    REAL_QEMU="${BIN_DIR}/${BIN_NAME}.real"
+else
+    REAL_QEMU="${REAL_QEMU_DIR}/${BIN_NAME}"
+    if [ ! -x "$REAL_QEMU" ]; then
+        REAL_QEMU="${REAL_QEMU_DIR}/qemu-system-x86_64"
+    fi
 fi
 
 if [ "${_EVE_PNET_MAC_DONE:-0}" = "1" ]; then

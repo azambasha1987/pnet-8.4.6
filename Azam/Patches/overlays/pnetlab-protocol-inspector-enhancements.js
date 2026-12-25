@@ -25,7 +25,7 @@
     st.textContent = [
       ENH_MARKER,
       /* PI-BUG-01: Keep Close(×), Pause, Clear, and Ghost always visible inside modal */
-      '.pi-modal { width: 680px !important; max-width: 96vw !important; min-width: 440px !important; z-index: 10040 !important; }',
+      '.pi-modal { width: 680px !important; max-width: 96vw !important; min-width: 440px !important; z-index: 100072 !important; }',
       '.pi-bar { display: flex !important; align-items: center !important; gap: 5px !important; min-width: 0 !important; flex-wrap: nowrap !important; }',
       '.pi-title, .pi-proto, .pi-fsm-badge, .pi-btn { flex: 0 0 auto !important; }',
       '.pi-status { flex: 1 1 80px !important; min-width: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }',

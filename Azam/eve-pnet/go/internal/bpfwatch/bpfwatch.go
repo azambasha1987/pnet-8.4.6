@@ -2,6 +2,8 @@ package bpfwatch
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -9,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -25,6 +28,7 @@ var (
 	allowedExprRe = regexp.MustCompile(`^[a-zA-Z0-9 .:/_\-\[\]()=!<>]+$`)
 	ifaceNameRe   = regexp.MustCompile(`^vunl[0-9]+_[0-9]+$`)
 	hexColorRe    = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+	filterIDSeq   uint64
 )
 
 // SockFilter represents Linux struct sock_filter (8 bytes).
@@ -94,8 +98,14 @@ func CompileClassicBPF(ctx context.Context, iface, expr string) ([]SockFilter, e
 	if err != nil {
 		return nil, err
 	}
+	// Validate tokens against tcpdump option injection (e.g., -w, -r, -z) before passing after `--`.
 	tokens := strings.Fields(cleanExpr)
-	args := append([]string{"-s", "262144", "-nn", "-ddd", "-i", iface}, tokens...)
+	for _, tok := range tokens {
+		if strings.HasPrefix(tok, "-") {
+			return nil, errors.New("BPF expression tokens cannot start with '-'")
+		}
+	}
+	args := append([]string{"-s", "262144", "-nn", "-ddd", "-i", iface, "--"}, tokens...)
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, "tcpdump", args...)
@@ -177,8 +187,11 @@ func (m *Manager) Start(ctx context.Context, labID, linkKey, iface, expr, color 
 		return nil, err
 	}
 
+	var rb [4]byte
+	_, _ = rand.Read(rb[:])
+	idSeq := atomic.AddUint64(&filterIDSeq, 1)
 	af := &ActiveFilter{
-		ID:         fmt.Sprintf("bpf_%d", time.Now().UnixNano()),
+		ID:         fmt.Sprintf("bpf_%d_%d_%s", time.Now().UnixNano(), idSeq, hex.EncodeToString(rb[:])),
 		LabID:      labID,
 		Interface:  iface,
 		LinkKey:    linkKey,
@@ -189,9 +202,23 @@ func (m *Manager) Start(ctx context.Context, labID, linkKey, iface, expr, color 
 	}
 
 	m.mu.Lock()
+	m.reapExpiredLocked(time.Now())
+	labCount = 0
+	for _, f := range m.filters {
+		if f.LabID == labID {
+			labCount++
+		}
+	}
+	if labCount >= MaxActivePerLab {
+		m.mu.Unlock()
+		_ = h.Close()
+		return nil, fmt.Errorf("limit of %d active BPF filters reached for lab", MaxActivePerLab)
+	}
 	m.filters[af.ID] = af
+	retCopy := *af
+	retCopy.handle = nil
 	m.mu.Unlock()
-	return af, nil
+	return &retCopy, nil
 }
 
 // PollLab reads zero-copy kernel counters (16 bytes via getsockopt PACKET_STATISTICS)

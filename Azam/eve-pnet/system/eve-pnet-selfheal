@@ -1,10 +1,66 @@
 #!/usr/bin/env bash
 set -euo pipefail
+
+MODE="manual"
+for arg in "$@"; do
+    case "$arg" in
+        --from-apt)  MODE="apt" ;;
+        --from-path) MODE="path" ;;
+    esac
+done
+
+[ "$(id -u)" -eq 0 ] || { echo "eve-pnet-selfheal must run as root" >&2; exit 1; }
+[ "${_EVE_PNET_SELFHEAL_ACTIVE:-0}" = "1" ] && exit 0
+
 APPLIER="/usr/local/lib/eve-pnet/apply-eve-pnet.sh"
 if [ ! -f "$APPLIER" ]; then
     exit 0
 fi
-if [ -f /etc/eve-pnet/satellite.mode ] || grep -qiE '^[[:space:]]*role[[:space:]]*=[[:space:]]*satellite\b' /etc/pnetlab/role.conf 2>/dev/null; then
-    exec bash "$APPLIER" --satellite --reconcile
+
+mkdir -p /run/lock
+exec 9>/run/lock/eve-pnet-selfheal.lock
+if ! flock -w 180 9; then
+    [ "$MODE" = "apt" ] && exit 0 || exit 1
 fi
-exec bash "$APPLIER" --reconcile
+export _EVE_PNET_SELFHEAL_ACTIVE=1
+
+# When triggered mid-unpack by systemd PathChanged=, wait for dpkg POSIX fcntl locks.
+if [ "$MODE" = "path" ] && command -v python3 >/dev/null 2>&1; then
+    python3 -c '
+import fcntl, os, struct, time
+locks = ["/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock"]
+deadline = time.time() + 90
+while time.time() < deadline:
+    busy = False
+    for lp in locks:
+        if not os.path.exists(lp):
+            continue
+        try:
+            fd = os.open(lp, os.O_RDONLY)
+            try:
+                fl = struct.pack("hhllhh", fcntl.F_WRLCK, 0, 0, 0, 0, 0)
+                res = fcntl.fcntl(fd, fcntl.F_GETLK, fl)
+                l_type = struct.unpack("hhllhh", res)[0]
+                if l_type != fcntl.F_UNLCK:
+                    busy = True
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+    if not busy:
+        break
+    time.sleep(1)
+' || true
+fi
+
+ROLE_ARGS=()
+if [ -f /etc/eve-pnet/satellite.mode ] || grep -qiE '^[[:space:]]*role[[:space:]]*=[[:space:]]*satellite\b' /etc/pnetlab/role.conf 2>/dev/null; then
+    ROLE_ARGS=(--satellite)
+fi
+
+RC=0
+if ! bash "$APPLIER" "${ROLE_ARGS[@]}" --reconcile 9>&-; then
+    RC=$?
+fi
+[ "$MODE" = "apt" ] && exit 0
+exit "$RC"

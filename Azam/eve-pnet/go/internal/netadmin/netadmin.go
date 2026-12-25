@@ -199,6 +199,12 @@ func RenderUdhcpdConf(existing string, cidr, dnsServer string) (string, string, 
 	subnetMask := fmt.Sprintf("%d.%d.%d.%d", byte(maskU32>>24), byte(maskU32>>16), byte(maskU32>>8), byte(maskU32))
 	if strings.TrimSpace(dnsServer) == "" {
 		dnsServer = "8.8.8.8"
+	} else {
+		dnsAddr, derr := netip.ParseAddr(strings.TrimSpace(dnsServer))
+		if derr != nil || !dnsAddr.Is4() {
+			return "", "", "", fmt.Errorf("invalid IPv4 DNS server: %q", dnsServer)
+		}
+		dnsServer = dnsAddr.String()
 	}
 
 	startStr := netip.AddrFrom4(startBytes).String()
@@ -290,6 +296,7 @@ func ReconcileNat(ctx context.Context, statePath string) error {
 		if err == nil {
 			if st.Subnets.Nat0CIDR != "10.0.137.0/24" || string(origUdhcp) != rendered {
 				_ = common.AtomicWriteFile(UdhcpdConfPath, []byte(rendered), 0o644)
+				_ = exec.CommandContext(ctx, "systemctl", "try-restart", "udhcpd.service").Run()
 			}
 			curOut, _ := exec.CommandContext(ctx, "ip", "-4", "-o", "addr", "show", "dev", "nat0").Output()
 			hasTarget := false

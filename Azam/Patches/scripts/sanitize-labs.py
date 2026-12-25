@@ -128,7 +128,7 @@ def _normalize_b64_vios_config(b64_val):
     return base64.b64encode(updated.encode("utf-8")).decode("ascii"), True
 
 
-_IOL_CUSTOM_VLAN_RE = re.compile(r"(?mi)^([ \t]*vlan\s+(?!1\b|internal\b|allocation\b)\d+(?:[-,\s]+\d+)*\s*)$")
+_IOL_CUSTOM_VLAN_RE = re.compile(r"(?mi)^([ \t]*vlan[ \t]+(?!(?:1[ \t]*$|internal\b|allocation\b))\d+(?:[-, \t]+\d+)*[ \t]*)$")
 _IOL_VTP_MODE_RE = re.compile(r"(?mi)^\s*vtp\s+mode\s+")
 _IOL_SWITCHPORT_RE = re.compile(r"(?mi)^\s*switchport\b")
 
@@ -186,8 +186,8 @@ def _cleanup_stale_lab_locks(labs_root, dry_run=False, min_age_sec=300):
                 continue
             fpath = os.path.join(root_dir, fname)
             try:
-                st = os.stat(fpath)
-                if st.st_size != 0 or (now - st.st_mtime) < min_age_sec:
+                st = os.lstat(fpath)
+                if os.path.islink(fpath) or st.st_size != 0 or (now - st.st_mtime) < min_age_sec:
                     continue
             except OSError:
                 continue
@@ -335,13 +335,14 @@ def _get_db_placements(lab_uuid, db_path="/var/lib/pnetlab/db/pnetlab.db"):
             return {str(nid): int(host) for nid, host in rows if host is not None and int(host) > 0}
         finally:
             conn.close()
-    except Exception:
+    except Exception as e:
+        print(f"[!] Warning reading DB placements for {lab_uuid}: {e}", file=sys.stderr)
         return {}
 
 
 def _has_open_files_under(dir_path):
     """Return True if any live process holds an open fd or cwd inside dir_path."""
-    abs_dir = os.path.abspath(dir_path).rstrip(os.sep) + os.sep
+    abs_dir = os.path.realpath(dir_path).rstrip(os.sep) + os.sep
     for pid_dir in glob.glob("/proc/[0-9]*"):
         try:
             cwd = os.readlink(os.path.join(pid_dir, "cwd"))
@@ -391,14 +392,15 @@ def _cleanup_stale_master_placement_dirs(
             ).fetchall()
         finally:
             conn.close()
-    except Exception:
+    except Exception as e:
+        print(f"[!] Warning reading stale placement dirs from DB: {e}", file=sys.stderr)
         return 0
 
     for lab_sid, node_sid in rows:
         if lab_sid is None or node_sid is None:
             continue
         cand = os.path.join(tmp_root, str(int(lab_sid)), str(int(node_sid)))
-        if not os.path.isdir(cand):
+        if os.path.islink(cand) or not os.path.isdir(cand):
             continue
         if _has_open_files_under(cand):
             continue
@@ -473,6 +475,7 @@ def sanitize_unl_file(unl_path, upgrade_nic=True, backup_root=BACKUP_ROOT):
     lab_flock = None
     tmp_path = None
     try:
+        orig_st = os.stat(unl_path)
         with open(unl_path, "r", encoding="utf-8", errors="ignore") as f:
             raw_content = f.read()
 
@@ -650,11 +653,26 @@ def sanitize_unl_file(unl_path, upgrade_nic=True, backup_root=BACKUP_ROOT):
                 elif "-vga std" in new_opts:
                     new_opts = re.sub(r"-vga\s+std", "-vga qxl", new_opts)
             if new_opts:
+                toks_raw = shlex.split(new_opts) if hasattr(__import__("shlex"), "split") else new_opts.split()
                 if not is_graphical:
-                    for tab in ("-device usb-tablet", "-usbdevice tablet", "-usbdevice usb-tablet"):
-                        new_opts = new_opts.replace(tab, "")
-                    new_opts = re.sub(r"(?:^|\s)-usb(?=\s|$)", " ", new_opts)
-                new_opts = re.sub(r"(?:^|\s)-no-hpet(?=\s|$)", " ", new_opts)
+                    filtered = []
+                    ti = 0
+                    while ti < len(toks_raw):
+                        tl = toks_raw[ti].lower()
+                        tn = toks_raw[ti + 1].lower() if ti + 1 < len(toks_raw) else ""
+                        if tl == "-device" and (tn == "usb-tablet" or tn.startswith("usb-tablet,")):
+                            ti += 2
+                            continue
+                        if tl == "-usbdevice" and tn in ("tablet", "usb-tablet"):
+                            ti += 2
+                            continue
+                        if tl in ("-usb", "-device=usb-tablet", "-usbdevice=tablet", "-usbdevice=usb-tablet") or tl.startswith("-device=usb-tablet,"):
+                            ti += 1
+                            continue
+                        filtered.append(toks_raw[ti])
+                        ti += 1
+                    new_opts = " ".join(filtered)
+                new_opts = re.sub(r"(?:^|\s)-no-hpet(?=\s|$)", " ", new_opts).strip()
 
             if not is_graphical and console in ("telnet", "serial"):
                 if "-vga std" in new_opts or "-vga cirrus" in new_opts:
@@ -778,6 +796,9 @@ def sanitize_unl_file(unl_path, upgrade_nic=True, backup_root=BACKUP_ROOT):
 
         if modified:
             lab_flock = _acquire_lab_flock(unl_path)
+            st_check = os.stat(unl_path)
+            if (st_check.st_mtime_ns, st_check.st_size) != (orig_st.st_mtime_ns, orig_st.st_size):
+                raise _LabBusyError(f"{unl_path} modified concurrently; deferring rewrite")
             _backup_unl_file(unl_path, backup_root=backup_root)
             tmp_path = f"{unl_path}.tmp.{os.getpid()}"
             tree.write(tmp_path, encoding="utf-8", xml_declaration=True)
@@ -860,7 +881,7 @@ def _run_target(target, upgrade_nic, cache_file=None, backup_root=BACKUP_ROOT):
                     if (
                         c_entry
                         and c_entry.get("v") == SANITIZER_VERSION
-                        and c_entry.get("mtime") == st.st_mtime
+                        and c_entry.get("mtime_ns", c_entry.get("mtime")) == st.st_mtime_ns
                         and c_entry.get("size") == st.st_size
                         and c_entry.get("cfg_sig", "") == cfg_sig
                     ):
@@ -870,14 +891,18 @@ def _run_target(target, upgrade_nic, cache_file=None, backup_root=BACKUP_ROOT):
                     continue
 
                 try:
-                    if sanitize_unl_file(full_p, upgrade_nic=upgrade_nic, backup_root=backup_root):
+                    san_res = sanitize_unl_file(full_p, upgrade_nic=upgrade_nic, backup_root=backup_root)
+                    if san_res is True:
                         count += 1
+                    elif san_res is None:
+                        continue
                 except _LabBusyError:
                     continue
 
                 try:
                     new_st = os.stat(full_p)
                     cache[abs_p] = {
+                        "mtime_ns": new_st.st_mtime_ns,
                         "mtime": new_st.st_mtime,
                         "size": new_st.st_size,
                         "cfg_sig": _config_state_sig(full_p),

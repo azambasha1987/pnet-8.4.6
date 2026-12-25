@@ -414,13 +414,28 @@ export function applySplitLayout(mode, panesHost) {
       if (!tabId) return;
       const btns = Array.from(document.querySelectorAll('.ctab'));
       const idx = btns.findIndex((b) => b.dataset.tabid === tabId || b.dataset.epTabKey === tabId);
-      const livePanes = [...new Set([...Array.from(grid.querySelectorAll('.ctab-pane')), ...Array.from(panesHost.querySelectorAll('.ctab-pane'))])].filter((p) => !p.dataset.epCapture);
-      const targetPane = livePanes[idx];
+      if (idx < 0) return;
+      const btn = btns[idx];
+      const paneList = [...new Set([...Array.from(grid.querySelectorAll('.ctab-pane')), ...Array.from(panesHost.querySelectorAll('.ctab-pane'))])].filter((p) => !p.dataset.epCapture);
+      const wantId = btn.dataset.tabid || '';
+      let targetPane = wantId ? paneList.find((p) => p.dataset.tabid === wantId || p.id === wantId || p.dataset.epTabKey === tabId) : null;
+      if (!targetPane) {
+        const wantLbl = (btn.textContent || '').trim();
+        targetPane = paneList.find((p) => p.dataset.epLabel && p.dataset.epLabel === wantLbl);
+      }
+      if (!targetPane) targetPane = paneList[idx];
       if (targetPane) {
+        Array.from(body.querySelectorAll('.ctab-pane')).forEach((oldPane) => {
+          if (oldPane !== targetPane && !oldPane.dataset.epCapture) {
+            oldPane.style.display = 'none';
+            panesHost.appendChild(oldPane);
+          } else if (oldPane !== targetPane) {
+            oldPane.remove();
+          }
+        });
         targetPane.style.display = '';
-        body.innerHTML = '';
         body.appendChild(targetPane);
-        updateCellHeaderMeta(cell, btns[idx].textContent || tabId);
+        updateCellHeaderMeta(cell, btn.textContent || tabId);
         activateCell(cell);
         window.dispatchEvent(new Event('resize'));
       }
@@ -527,7 +542,14 @@ function dockCaptureFrame(panesHost) {
   ifr.src = '/console/captures.html';
   ifr.style.cssText = 'width:100%;height:100%;border:0;background:transparent;';
   wrap.appendChild(ifr);
-  target.innerHTML = '';
+  Array.from(target.querySelectorAll('.ctab-pane')).forEach((oldPane) => {
+    if (!oldPane.dataset.epCapture) {
+      oldPane.style.display = 'none';
+      panesHost.appendChild(oldPane);
+    } else {
+      oldPane.remove();
+    }
+  });
   target.appendChild(wrap);
   updateCellHeaderMeta(cell, 'pnet-capture · eth0');
 }

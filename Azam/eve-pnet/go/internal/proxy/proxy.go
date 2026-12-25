@@ -118,22 +118,25 @@ func New(upstreamBase string, ac *auth.Client) (*Handler, error) {
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			inHost := pr.In.Host
+			trustProxy := os.Getenv("EVE_PNET_NO_TLS") == "1"
 			inXFH := pr.In.Header.Get("X-Forwarded-Host")
 			inXFP := pr.In.Header.Get("X-Forwarded-Proto")
 			pr.SetURL(u)
 			pr.SetXForwarded()
-			effHost := inXFH
-			if effHost == "" {
-				effHost = inHost
+			effHost := inHost
+			if trustProxy && inXFH != "" {
+				effHost = inXFH
 			}
 			if effHost != "" {
 				pr.Out.Host = effHost
 				pr.Out.Header.Set("X-Forwarded-Host", effHost)
 			}
-			if inXFP != "" {
+			if trustProxy && inXFP != "" {
 				pr.Out.Header.Set("X-Forwarded-Proto", inXFP)
 			} else if pr.In.TLS != nil {
 				pr.Out.Header.Set("X-Forwarded-Proto", "https")
+			} else {
+				pr.Out.Header.Set("X-Forwarded-Proto", "http")
 			}
 			// Ensure HTML entrypoint responses arrive uncompressed and never 304-bypass
 			// in-memory loader injection after an upgrade or page reload.
@@ -311,21 +314,31 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeCapturedResponse(w, call.status, call.hdr, call.body)
 			return
 		}
-		call := &flightCall{}
+		call := &flightCall{status: http.StatusBadGateway}
 		call.wg.Add(1)
 		h.sfInFlight[key] = call
 		h.sfMu.Unlock()
 
-		rec := newMemResponseWriter()
-		h.rp.ServeHTTP(rec, r)
-		call.status = rec.status
-		call.hdr = rec.hdr.Clone()
-		call.body = append([]byte(nil), rec.buf.Bytes()...)
-
-		h.sfMu.Lock()
-		delete(h.sfInFlight, key)
-		h.sfMu.Unlock()
-		call.wg.Done()
+		func() {
+			defer func() {
+				if recErr := recover(); recErr != nil {
+					call.status = http.StatusBadGateway
+					call.hdr = make(http.Header)
+					call.body = nil
+				}
+				h.sfMu.Lock()
+				delete(h.sfInFlight, key)
+				h.sfMu.Unlock()
+				call.wg.Done()
+			}()
+			pctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			rec := newMemResponseWriter()
+			h.rp.ServeHTTP(rec, r.Clone(pctx))
+			call.status = rec.status
+			call.hdr = rec.hdr.Clone()
+			call.body = append([]byte(nil), rec.buf.Bytes()...)
+		}()
 
 		writeCapturedResponse(w, call.status, call.hdr, call.body)
 		return
@@ -390,7 +403,11 @@ func (h *Handler) enforceConsolePolicyRequest(w http.ResponseWriter, r *http.Req
 			if proto != "" {
 				effective = pol.ModeForProtocol(proto)
 			} else if len(pol.Protocols) > 0 {
-				if rawNodes := strings.TrimSpace(r.URL.Query().Get("nodes")); rawNodes != "" {
+				rawNodes := strings.TrimSpace(r.URL.Query().Get("nodes"))
+				if rawNodes == "" {
+					rawNodes = strings.TrimSpace(r.URL.Query().Get("node"))
+				}
+				if rawNodes != "" {
 					if forcedNative := h.allRequestedNodesForcedNative(r, rawNodes, pol); forcedNative {
 						effective = auth.ModeNative
 					}
@@ -564,14 +581,19 @@ func (h *Handler) spliceWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Preserve client IP & Host for webd console links, origin checks, and throttle logic.
-	if clientIP := auth.ClientIP(r); clientIP != "" && r.Header.Get("X-Forwarded-For") == "" {
+	trustProxy := os.Getenv("EVE_PNET_NO_TLS") == "1"
+	if clientIP := auth.ClientIP(r); clientIP != "" && (!trustProxy || r.Header.Get("X-Forwarded-For") == "") {
 		r.Header.Set("X-Forwarded-For", clientIP)
 	}
-	if r.Host != "" && r.Header.Get("X-Forwarded-Host") == "" {
+	if r.Host != "" && (!trustProxy || r.Header.Get("X-Forwarded-Host") == "") {
 		r.Header.Set("X-Forwarded-Host", r.Host)
 	}
-	if r.TLS != nil && r.Header.Get("X-Forwarded-Proto") == "" {
-		r.Header.Set("X-Forwarded-Proto", "https")
+	if !trustProxy || r.Header.Get("X-Forwarded-Proto") == "" {
+		if r.TLS != nil {
+			r.Header.Set("X-Forwarded-Proto", "https")
+		} else {
+			r.Header.Set("X-Forwarded-Proto", "http")
+		}
 	}
 	if r.Host == "" {
 		r.Host = h.upstreamAddr

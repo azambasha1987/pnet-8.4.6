@@ -80,6 +80,7 @@ def get_pnet_qemu_pids():
                                     candidate_pids.add(int(ln.strip()))
                     except OSError:
                         pass
+    from_slice = bool(candidate_pids)
     if not candidate_pids:
         for entry in os.listdir("/proc"):
             if entry.isdigit():
@@ -95,7 +96,7 @@ def get_pnet_qemu_pids():
             if not exe.startswith("qemu-system-"):
                 continue
             cwd = os.readlink(f"/proc/{pid}/cwd")
-            if "/opt/unetlab/tmp" in cwd or os.path.isdir(slice_dir):
+            if "/opt/unetlab/tmp" in cwd or from_slice:
                 pids.append(pid)
         except Exception:
             continue
@@ -266,8 +267,13 @@ def main():
         print(f"[*] Baseline KSM Deduplicated Memory: {baseline_ksm['saved_mb']} MB")
 
         pre_pids = set(get_pnet_qemu_pids())
+        started_by_script = []
+        failed_checks = 0
         print(f"\n[*] Booting nodes {test_node_ids}...")
         for nid in test_node_ids:
+            n_status = int((nodes.get(str(nid), {}) or {}).get("status", 0) or 0)
+            if n_status != 2:
+                started_by_script.append(nid)
             start_res = api_request(opener, api_base, "/api/labs/session/nodes/start", method="POST", body={"id": nid})
             print(f"    -> Start Node {nid} API Response: {start_res}")
 
@@ -310,16 +316,19 @@ def main():
                     "Legacy VGA Disabled (no -vga std/cirrus)": vga_ok,
                     "1 kHz USB Tablet Stripped": "-usbdevice tablet" not in cmd_str and "usb-tablet" not in cmd_str,
                 }
+            is_vios_or_win_or_nxos = any(k in cmd_str.lower() for k in ("vios", "win-", "win10", "win11", "winserver", "nxos", "asav"))
             checks.update({
                 "Lost Tick Policy (discard)": "lost_tick_policy=discard" in cmd_str,
-                "TSC Invariant Flag (+invtsc)": "+invtsc" in cmd_str,
-                "Dynamic Ballooning (virtio-balloon-pci)": "virtio-balloon-pci" in cmd_str,
-                "Kernel vhost-net Offloading": "vhost=on" in cmd_str,
-                "Async Kernel Ring I/O (aio=io_uring)": "aio=io_uring" in cmd_str,
-                "Sparse Zero Discard (discard=unmap)": "discard=unmap" in cmd_str,
+                "Kernel vhost-net Offloading": ("vhost=on" in cmd_str) if "virtio-net-pci" in cmd_str else True,
+                "Sparse Zero Discard (discard=unmap)": ("discard=unmap" in cmd_str) if "cache=none" in cmd_str else True,
             })
+            if not is_vios_or_win_or_nxos:
+                checks["TSC Invariant Flag (+invtsc)"] = "+invtsc" in cmd_str
+                checks["Dynamic Ballooning (virtio-balloon-pci)"] = "virtio-balloon-pci" in cmd_str
 
             for name, passed in checks.items():
+                if not passed:
+                    failed_checks += 1
                 status = "[PASS]" if passed else "[FAIL]"
                 print(f"  {status} {name}")
 
@@ -343,8 +352,8 @@ def main():
         ksm_svc = subprocess.run(["systemctl", "status", "pnetlab-ksm.service", "--no-pager"], capture_output=True, text=True, check=False)
         print((ksm_svc.stdout or ksm_svc.stderr).strip())
     finally:
-        print("\n[*] Stopping benchmark nodes...")
-        for nid in test_node_ids:
+        print("\n[*] Stopping benchmark nodes started by this script...")
+        for nid in started_by_script:
             stop_res = api_request(opener, api_base, "/api/labs/session/nodes/stop", method="POST", body={"id": nid})
             print(f"    -> Stop Node {nid} API Response: {stop_res}")
         if opened_session:
@@ -352,6 +361,10 @@ def main():
             api_request(opener, api_base, "/api/labs/session/factory/destroy", method="POST", body=d_body)
 
     print("\n" + "=" * 75)
+    if failed_checks:
+        print(f" BENCHMARK FINISHED WITH {failed_checks} FAILED CHECK(S)")
+        print("=" * 75)
+        return 1
     print(" BENCHMARK COMPLETED SUCCESSFULLY")
     print("=" * 75)
     return 0

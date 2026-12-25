@@ -18,13 +18,17 @@ fi
 if command -v ebtables >/dev/null 2>&1; then
     UPLINK=$(ip -o link show master pnet0 2>/dev/null | awk -F': ' '!/vunl|tap|veth|docker/ {print $2; exit}')
     UPLINK=${UPLINK%%@*}
-    UPLINK=${UPLINK:-eth0}
-    ebtables -N PNETLAB-GW-GUARD 2>/dev/null || true
-    ebtables -F PNETLAB-GW-GUARD 2>/dev/null || true
-    ebtables -A PNETLAB-GW-GUARD -p ARP -o "$UPLINK" --arp-ip-src 192.168.1.1 -j DROP 2>/dev/null || true
-    ebtables -A PNETLAB-GW-GUARD -p IPv4 -o "$UPLINK" --ip-src 192.168.1.1 -j DROP 2>/dev/null || true
-    ebtables -A PNETLAB-GW-GUARD -p IPv4 -o "$UPLINK" --ip-proto udp --ip-sport 67 -j DROP 2>/dev/null || true
-    ebtables -D FORWARD -j PNETLAB-GW-GUARD 2>/dev/null || true
-    ebtables -I FORWARD 1 -j PNETLAB-GW-GUARD 2>/dev/null || true
+    GW_IP=$(ip -4 route show default 2>/dev/null | awk '/^default/ {for (i=1;i<=NF;i++) if ($i=="via") {print $(i+1); exit}}')
+    if [ -n "$UPLINK" ] && ip link show "$UPLINK" >/dev/null 2>&1; then
+        ebtables -N PNETLAB-GW-GUARD 2>/dev/null || true
+        ebtables -F PNETLAB-GW-GUARD 2>/dev/null || true
+        if [ -n "$GW_IP" ]; then
+            ebtables -A PNETLAB-GW-GUARD -p ARP -o "$UPLINK" --arp-ip-src "$GW_IP" -j DROP 2>/dev/null || true
+            ebtables -A PNETLAB-GW-GUARD -p IPv4 -o "$UPLINK" --ip-src "$GW_IP" -j DROP 2>/dev/null || true
+        fi
+        ebtables -A PNETLAB-GW-GUARD -p IPv4 -o "$UPLINK" --ip-proto udp --ip-sport 67 -j DROP 2>/dev/null || true
+        while ebtables -D FORWARD -j PNETLAB-GW-GUARD 2>/dev/null; do :; done
+        ebtables -I FORWARD 1 -j PNETLAB-GW-GUARD 2>/dev/null || true
+    fi
 fi
 exit 0
