@@ -129,13 +129,34 @@ if MARKER not in html:
 if os.path.isfile(CS_YAML):
     with open(CS_YAML, "r", encoding="utf-8", errors="ignore") as f:
         yml = f.read()
-    if not re.search(r'(?m)^\s*trusted-origins\s*:', yml):
+    has_to_key = bool(re.search(r'(?m)^\s*trusted-origins\s*:', yml))
+    has_to_star = bool(re.search(r'(?m)^\s*trusted-origins\s*:\s*\[[^\]]*["\']?\*["\']?[^\]]*\]|(?ms)^\s*trusted-origins\s*:\s*\n(?:\s*-\s*[^\n]*\n)*?\s*-\s*["\']?\*["\']?\s*(?:\n|$)', yml))
+    if not has_to_key:
         backup_once(CS_YAML)
         sep = "" if yml.endswith("\n") else "\n"
         addition = f"{sep}# {MARKER}\ntrusted-origins:\n  - \"*\"\n"
         with open(CS_YAML, "w", encoding="utf-8", newline="\n") as f:
             f.write(yml + addition)
         changed.append("config.yaml")
+    elif not has_to_star:
+        new_yml = re.sub(
+            r'(?m)^([ \t]*trusted-origins\s*:)(?:[ \t]*\[\s*\])?[ \t]*$',
+            rf'\1\n  # {MARKER}\n  - "*"',
+            yml,
+            count=1,
+        )
+        if new_yml == yml:
+            new_yml = re.sub(
+                r'(?m)^([ \t]*trusted-origins\s*:[ \t]*\[)([^\]]*)\][ \t]*$',
+                lambda m: m.group(1) + (m.group(2).rstrip() + ', "*"' if m.group(2).strip() else '"*"') + ']',
+                yml,
+                count=1,
+            )
+        if new_yml != yml:
+            backup_once(CS_YAML)
+            with open(CS_YAML, "w", encoding="utf-8", newline="\n") as f:
+                f.write(new_yml)
+            changed.append("config.yaml")
 
 if os.path.isfile(NGINX_CONF):
     with open(NGINX_CONF, "r", encoding="utf-8", errors="ignore") as f:
@@ -200,7 +221,7 @@ def _inspect_blobs(html, yml, ngx):
     issues = []
     if MARKER not in html:
         issues.append("login.html:missing_marker")
-    if yml is not None and not re.search(r"(?m)^\s*trusted-origins\s*:", yml):
+    if yml is not None and not re.search(r'(?m)^\s*trusted-origins\s*:\s*\[[^\]]*["\']?\*["\']?[^\]]*\]|(?ms)^\s*trusted-origins\s*:\s*\n(?:\s*-\s*[^\n]*\n)*?\s*-\s*["\']?\*["\']?\s*(?:\n|$)', yml):
         issues.append("config.yaml:missing_trusted_origins")
     if ngx is not None and re.search(r"(?m)^\s*proxy_set_header\s+Host\s+\$host\s*;", ngx):
         issues.append("nginx.conf:host_strips_port")

@@ -107,8 +107,14 @@
     if (!panel || panel.dataset.npClamp === '1') return;
     panel.dataset.npClamp = '1';
     clampTop(panel);
-    document.addEventListener('mouseup', function () { clampTop(panel); });
-    document.addEventListener('pointerup', function () { clampTop(panel); });
+    if (!window.__pnqNpGlobalClampBound) {
+      window.__pnqNpGlobalClampBound = true;
+      var clampAll = function () {
+        document.querySelectorAll('.pnq-ns-panel, .pnq-lt-panel, .pnq-sa-panel').forEach(clampTop);
+      };
+      document.addEventListener('mouseup', clampAll);
+      document.addEventListener('pointerup', clampAll);
+    }
   }
 
   function syncSingleSampleDots(nsPanel) {
@@ -226,9 +232,13 @@
 
     btnCsv.addEventListener('click', function () {
       var s = readSnapshot();
+      var csvEsc = function (v) {
+        var str = String(v == null ? '' : v);
+        return /[",\r\n]/.test(str) ? '"' + str.replace(/"/g, '""') + '"' : str;
+      };
       var lines = ['node,range,captured_at,metric,current,peak,samples'];
       s.metrics.forEach(function (m) {
-        lines.push([JSON.stringify(s.node), s.range, s.capturedAt, m.metric, JSON.stringify(m.current), JSON.stringify(m.peak), m.points].join(','));
+        lines.push([s.node, s.range, s.capturedAt, m.metric, m.current, m.peak, m.points].map(csvEsc).join(','));
       });
       downloadFile('telemetry-' + (s.node.replace(/[^\w.-]+/g, '_') || 'node') + '.csv', 'text/csv', lines.join('\n') + '\n');
     });

@@ -103,7 +103,11 @@ export async function openLogicalMapModal() {
       delBtn.onclick = async (ev) => {
         ev.stopPropagation();
         const next = (activeTab.hotspots || []).filter((x) => x.id !== hs.id);
-        await saveHotspots(next);
+        try {
+          await saveHotspots(next);
+        } catch (e) {
+          msg.textContent = 'Delete failed: ' + (e.message || e);
+        }
       };
 
       box.append(led, lbl, delBtn);
@@ -130,13 +134,21 @@ export async function openLogicalMapModal() {
         const onUp = async () => {
           window.removeEventListener('pointermove', onMove);
           window.removeEventListener('pointerup', onUp);
+          window.removeEventListener('pointercancel', onUp);
+          window.removeEventListener('blur', onUp);
           if (moved) {
             msg.textContent = `Moved '${hs.label || hs.node_id}' to (${Math.round(hs.x)}%, ${Math.round(hs.y)}%)`;
-            await saveHotspots(activeTab.hotspots || []);
+            try {
+              await saveHotspots(activeTab.hotspots || []);
+            } catch (e) {
+              msg.textContent = 'Save failed: ' + (e.message || e);
+            }
           }
         };
         window.addEventListener('pointermove', onMove);
         window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
+        window.addEventListener('blur', onUp);
       };
 
       box.onclick = (ev) => {
@@ -230,6 +242,7 @@ export async function openLogicalMapModal() {
   });
 
   const refresh = async () => {
+    const prevTabId = activeTab && activeTab.tab_id;
     const resp = await apiJSON('/api/ext/logicalmap');
     doc = resp.data || { tabs: [] };
     const sel = bar.querySelector('#ep-lm-tabs');
@@ -239,6 +252,9 @@ export async function openLogicalMapModal() {
       o.value = t.tab_id;
       o.textContent = t.title;
       sel.appendChild(o);
+    }
+    if (prevTabId && doc.tabs.some((t) => t.tab_id === prevTabId)) {
+      sel.value = prevTabId;
     }
     activeTab = doc.tabs.find((t) => t.tab_id === sel.value) || doc.tabs[0] || null;
     await renderStage();
@@ -258,6 +274,8 @@ export async function openLogicalMapModal() {
       await refresh();
     } catch (e) {
       msg.textContent = 'Upload failed: ' + (e.message || e);
+    } finally {
+      ev.target.value = '';
     }
   };
   bar.querySelector('#ep-lm-add-node').onclick = () => {

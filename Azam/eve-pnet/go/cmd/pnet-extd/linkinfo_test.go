@@ -31,6 +31,8 @@ func TestHandleLinkInfoSecurityGuards(t *testing.T) {
 			w.Write([]byte(`{"code":200,"status":"success","data":{"username":"admin","role":"0","pod":0,"lab":"11111111-2222-3333-4444-555555555555","session":"4022"}}`))
 		case "/api/labs/session/info":
 			w.Write([]byte(`{"code":200,"status":"success","data":{"id":"11111111-2222-3333-4444-555555555555","session":4022,"lock":0}}`))
+		case "/api/labs/session/nodes":
+			w.Write([]byte(`{"code":200,"status":"success","data":{"1":{"id":1,"session":4022,"name":"R1","console":"telnet"}}}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -72,5 +74,14 @@ func TestHandleLinkInfoSecurityGuards(t *testing.T) {
 	srv.handleLinkInfo(rec4, req4)
 	if rec4.Code != http.StatusOK {
 		t.Fatalf("expected 200 on valid iface, got %d (%s)", rec4.Code, rec4.Body.String())
+	}
+
+	// 5. Cross-lab session iface -> 403
+	req5 := httptest.NewRequest(http.MethodGet, "/api/ext/link-info?iface=vunl9999_0", nil)
+	req5.AddCookie(&http.Cookie{Name: "token", Value: "valid-tok"})
+	rec5 := httptest.NewRecorder()
+	srv.handleLinkInfo(rec5, req5)
+	if rec5.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on cross-lab iface, got %d (%s)", rec5.Code, rec5.Body.String())
 	}
 }

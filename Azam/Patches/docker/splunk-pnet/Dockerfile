@@ -12,7 +12,7 @@ RUN microdnf install -y --setopt=tsflags=nodocs iproute iputils procps-ng \
     && printf '%s\n' \
         '#!/bin/sh' \
         'if [ "$(id -u)" = "0" ] && [ "$1" = "status" ]; then' \
-        '    exec su -s /bin/sh splunk -c '\''/opt/splunk/bin/splunk.real status'\''' \
+        '    exec su -s /bin/sh splunk -c '\''exec /opt/splunk/bin/splunk.real "$@"'\'' sh "$@"' \
         'fi' \
         'exec /opt/splunk/bin/splunk.real "$@"' > /opt/splunk/bin/splunk \
     && chown splunk:splunk /opt/splunk/bin/splunk \

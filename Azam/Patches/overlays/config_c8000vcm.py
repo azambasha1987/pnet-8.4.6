@@ -350,6 +350,7 @@ def now():
     return int(round(time.time() * 1000))
 
 def main(action, filename, port):
+    handler = None
     try:
         tmp = conntimeout
         while (tmp > 0):
@@ -416,8 +417,9 @@ def main(action, filename, port):
         print(type(e))
         print(e.args)
         print(e)
-        node_quit(handler)
-        return False
+        if handler is not None:
+            node_quit(handler)
+        sys.exit(1)
 
 if __name__ == "__main__":
     action = None
@@ -473,7 +475,7 @@ if __name__ == "__main__":
         print('ERROR: source file does not already exist.')
         sys.exit(1)
 
-    end_before = now() + timeout * 10000
+    end_before = now() + timeout * 1000
     p = multiprocessing.get_context("fork").Process(target=main, name="Main", args=(action, filename, port))
     p.start()
 

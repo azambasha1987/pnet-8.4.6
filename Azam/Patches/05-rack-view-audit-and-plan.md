@@ -21,7 +21,7 @@
    - Multi-slot interface placement (`_port_num`): trailing-digit extraction maps `Gi1/0` (`0`) directly onto slot `0` (`Gi0/0`), so if intermediate slot-0 ports are absent, `Gi1/0` collides and lands interleaved among slot `0` ports instead of respecting `(slot, port)` order when multiple slots exist.
 
 4. **`RK-BUG-04` — Global `localStorage` Rack Map Leaks Across Different Labs (Rack Island Chunk):**
-   - Rack View stores `rack_map`, `extra` racks, and size under single un-scoped keys (`pnq_rack_map`, `pnq_rack_extra`, `pnq_rack_size`), causing rack assignments from Lab A (`node 1, 2, 3`) to leak into and overwrite Lab B (`node 1, 2, 3`).
+   - Rack View stores `rack_map` and `extra` racks under single un-scoped keys (`pnq_rack_map`, `pnq_rack_extra`), causing rack assignments from Lab A (`node 1, 2, 3`) to leak into and overwrite Lab B (`node 1, 2, 3`). (`window.__pnqRkKey` scopes both keys per lab.)
    - Scoping keys per lab (derived cleanly from lab UUID/session path or fallback query, while migrating existing single-lab entries safely on first read) isolates every lab's rack layout.
 
 5. **`RK-BUG-05` — Missing Auto-Arrange, Rack Filter/Search & SVG/MD/JSON Export (Rack Island Chunk):**
@@ -41,7 +41,7 @@
    - **Frontend Chunk + CSS (`themes/*/islands/js/chunk.*.js` matching `"pnq-rack-panel"`, `pnetlab-topology-overlay.css`, `themes/*/index.html`):**
      - Dynamically locate any Rack View island chunk containing `"pnq-rack-panel"` (zero hardcoded chunk hashes): patch drag clamping (`top >= 58px`) and per-lab `localStorage` scoping (`pnq_rack_map::<lab>`).
      - Update `pnetlab-topology-overlay.css` (`/* AZAM-PATCH:RK-CSS */`): raise `#pnq-rack-panel` `z-index` to `100095`, make `.pnq-rack-canvas` theme-aware (`var(--pnq-input-bg)`), and add crisp Light/Solarized SVG & bar styling.
-     - Deploy `Azam/Patches/overlays/pnetlab-rack-view-enhancements.js` (`?v=azamrk1`) cleanly into `themes/*/js/` and `themes/*/index.html` while preserving existing `?v=...` tags (`?v=azam3`, `?v=azampi1`, `?v=azamov1`, `?v=azambw1`).
+     - Deploy `Azam/Patches/overlays/pnetlab-rack-view-enhancements.js` (dynamic `?v=azam-<sha8>`) cleanly into `themes/*/js/` and `themes/*/index.html` while preserving existing `?v=...` tags.
 2. **`Azam/Patches/overlays/pnetlab-rack-view-enhancements.js`** (100% Pure Vanilla JS + scoped CSS, zero runtime CPU/RAM when closed):
    - **`Auto-Group by Role` Button:** Reads node faceplates (`switch`/`router`/`firewall`/`generic`) inside `Unassigned` and populates the JSON Rack Map cleanly (`Rack-SW`, `Rack-RTR`, `Rack-FW`, `Rack-Host`) in 1 click, triggering re-render without manual dragging.
    - **Live Unit / Interface Search Box:** Highlights matching `.rv-unit` / `.rv-port[data-if]` and dims non-matching units/cables in real time.

@@ -490,7 +490,7 @@
     box.innerHTML = '';
     items.slice(0, 24).forEach(function (rec) {
       var rawCol = String(rowColors[rec.fIdx] || '#38bdf8');
-      var col = /^#[0-9a-fA-F]{3,8}$/.test(rawCol) ? rawCol : '#38bdf8';
+      var col = /^(?:#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/.test(rawCol.trim()) ? rawCol.trim() : '#38bdf8';
       var srcStr = ((rec.link.src && rec.link.src.name) || rec.tap) + (rec.link.src && rec.link.src.iface ? ' ' + rec.link.src.iface : '');
       var dstStr = ((rec.link.dst && rec.link.dst.name) || 'Net') + (rec.link.dst && rec.link.dst.iface ? ' ' + rec.link.dst.iface : '');
       var ageSec = rec.lastTs > 0 ? Math.max(0, Math.round((Date.now() / 1000) - rec.lastTs)) + 's' : '-';
@@ -574,11 +574,16 @@
       head.addEventListener('pointerdown', function () {
         if (!panel.classList.contains('pnq-nw-docked')) panel.dataset.pnqDragged = '1';
       });
-      window.addEventListener('pointerup', function () {
-        if (panel.dataset.pnqDragged === '1' && parseFloat(panel.style.top || '99') < 62) {
-          panel.style.top = '64px';
-        }
-      });
+      if (!window.__pnqNwGlobalClampBound) {
+        window.__pnqNwGlobalClampBound = true;
+        window.addEventListener('pointerup', function () {
+          document.querySelectorAll('.pnq-nw-panel').forEach(function (p) {
+            if (p.dataset.pnqDragged === '1' && parseFloat(p.style.top || '99') < 62) {
+              p.style.top = '64px';
+            }
+          });
+        });
+      }
 
       // Add ⇄ Dock button next to Close ×
       var xBtn = head.querySelector('.pnq-nw-x');
@@ -668,8 +673,12 @@
         try { profs = JSON.parse(localStorage.getItem(PROFILES_KEY) || '{}'); } catch (_) {}
         var name = window.prompt('Profile name (or copy JSON):\n' + raw, 'Debug-Set-1');
         if (name && name.trim()) {
-          profs[name.trim()] = JSON.parse(raw);
-          localStorage.setItem(PROFILES_KEY, JSON.stringify(profs));
+          try {
+            profs[name.trim()] = JSON.parse(raw);
+            localStorage.setItem(PROFILES_KEY, JSON.stringify(profs));
+          } catch (e) {
+            window.alert('Current watch filter JSON is invalid: ' + (e && e.message ? e.message : e));
+          }
         }
       };
       var impBtn = document.createElement('button');
@@ -853,7 +862,11 @@
   }
 
   if (typeof MutationObserver !== 'undefined') {
-    new MutationObserver(scan).observe(document.documentElement, { childList: true, subtree: true });
+    var nwScanTimer = 0;
+    new MutationObserver(function () {
+      if (nwScanTimer) return;
+      nwScanTimer = setTimeout(function () { nwScanTimer = 0; scan(); }, 60);
+    }).observe(document.documentElement, { childList: true, subtree: true });
   }
 
   window.__pnqNwEnhancer = {

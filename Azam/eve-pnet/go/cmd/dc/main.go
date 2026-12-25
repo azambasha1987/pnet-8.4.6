@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -51,9 +50,13 @@ func main() {
 			err = fmt.Errorf("usage: dc commit <container> <repo[:tag]> [standard|privileged|dind]")
 			break
 		}
-		repo, tag, _ := strings.Cut(args[1], ":")
-		if tag == "" {
-			tag = "latest"
+		repo := args[1]
+		tag := "latest"
+		if idx := strings.LastIndex(args[1], ":"); idx > strings.LastIndex(args[1], "/") {
+			repo = args[1][:idx]
+			if t := args[1][idx+1:]; t != "" {
+				tag = t
+			}
 		}
 		tier := ""
 		if len(args) >= 3 {
@@ -79,10 +82,6 @@ func main() {
 	case "load", "import":
 		if len(args) < 1 {
 			err = fmt.Errorf("usage: dc load <input.tar|input.tar.zst>")
-			break
-		}
-		if derr := dockerext.CheckFreeDisk(filepath.Dir(args[0]), 512<<20); derr != nil {
-			err = derr
 			break
 		}
 		if derr := dockerext.CheckFreeDisk("/var/lib/docker", 2<<30); derr != nil {

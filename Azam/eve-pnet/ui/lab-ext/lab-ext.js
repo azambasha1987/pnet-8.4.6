@@ -103,7 +103,7 @@ async function applyConsolePolicyLock() {
   try {
     const resp = await apiJSON('/api/auth');
     const pol = resp.data && resp.data.console_policy;
-    if (!pol || !pol.locked) return;
+    if (!pol || !pol.locked || !pol.default || pol.default === 'any') return;
     const apply = () => {
       const tgl = document.querySelector('#pnq-html5-toggle');
       if (!tgl) return false;

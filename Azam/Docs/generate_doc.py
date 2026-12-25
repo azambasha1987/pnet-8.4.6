@@ -343,7 +343,7 @@ def build_offline_install_doc(output_path):
         ["TCP 9050 (Cluster RPC)", "Master Node", "Satellite Node", "Cluster RPC execution, telemetry, and proxied console listener managed by pnetlab-execd on Satellite"],
         ["TCP 22 (SSH/rrsync)", "Master Node", "Satellite Node", "Synchronization of images, icons, templates, and cluster deb pushes (SSH key restricted via rrsync to /opt/unetlab)"],
         ["UDP 51820 (WireGuard, optional)", "Master Node", "Satellite Node", "Optional encrypted Secure tunnel for satellite lab links and browser consoles (wg_net in 8.4.6)"],
-        ["127.0.0.1:8024 / :8029", "Local Host Only", "Local Host Only", "Loopback-only pnetlab-webd console/labstate (:8024) and internal HTTP backend (:8029); NEVER exposed on LAN"]
+        ["127.0.0.1:8024 / :8029 (:8443/:8080)", "Local Host Only", "Local Host Only", "Loopback-only pnetlab-webd console/labstate (:8024) and internal HTTP backend (:8029; or 127.0.0.1:8443/8080 override when eve-pnet pnet-extd owns :443/:80); NEVER exposed on LAN"]
     ]
     add_data_table(doc, port_headers, port_rows, col_widths=[1.5, 1.2, 1.2, 2.6])
 
@@ -382,7 +382,7 @@ find . -maxdepth 5 -type f \( -name '*.sh' -o -name '*.py' -o -name 'pnet-qemu-w
         "it runs Azam/Customization/scripts/install-azam-skins.py --apply (staging /usr/local/lib/pnet-azam-customization/ and preserving stock themes by default unless --default-skin is passed) "
         "and Azam/eve-pnet/apply-eve-pnet.sh (deploying pnet-extd on :443/:80 with /etc/pnetlab/role.conf auto-detection and APT self-healing). "
         "Azam/Patches also stages /usr/local/lib/pnet-azam-patches/, /usr/local/sbin/pnet-azam-selfheal (flock-serialized + stale backup purging on package upgrades), "
-        "/etc/apt/apt.conf.d/99-pnetlab-azam-patches (DPkg::Post-Invoke), and pnet-azam-postupgrade.path watching /var/lib/dpkg/info/pnetlab-go*.list. "
+        "/etc/apt/apt.conf.d/99-pnetlab-azam-patches (DPkg::Post-Invoke), and pnet-azam-postupgrade.path watching pnetlab-go*.list, lvm2*.list, apport.list, and qemu-system-x86*.list. "
         "Key fixes include Pure Go TLS/proxy reconciliation, ELF .gopclntab export limit & internal/labname path validator patching (dots, spaces, '&', symbols), "
         "rebased 8.4.6 config_*.py overlays, zz-pnetlab-qemu.conf sysctl precedence, pnet-post-ovfstartup.sh KVM halt_poll_ns=0 tuning, 80-ifupdown.rules dracut/initramfs cleanup, "
         "SQLite WAL ownership, 5-minute pnet-lab-sanitizer.timer & 2-minute pnet-sat-orphan-cleanup.timer, cache=none nxosv9k RAM optimization & pnet-qemu-wrapper, "
@@ -655,7 +655,7 @@ systemctl is-active pnet-azam-postupgrade.path pnet-extd.service
 
     add_heading_2(doc, "6.2 Solution 1 Components & Verification")
     add_bullet(doc, "Staging bundles at /usr/local/lib/pnet-azam-patches/ (dispatcher /usr/local/sbin/pnet-azam-selfheal), /usr/local/lib/pnet-azam-customization/, and /usr/local/lib/eve-pnet/ (/usr/local/sbin/eve-pnet-selfheal).", bold_prefix="1. Dispatchers & Stages: ")
-    add_bullet(doc, "Triggers via /etc/apt/apt.conf.d/99-pnetlab-azam-patches, 99-azam-customization-skins, 99-eve-pnet-patches (DPkg::Post-Invoke) and pnet-azam-postupgrade.path / eve-pnet-postupgrade.path watching pnetlab-go*.list.", bold_prefix="2. APT + Systemd Triggers: ")
+    add_bullet(doc, "Triggers via /etc/apt/apt.conf.d/99-pnetlab-azam-patches, 99-azam-customization-skins, 99-eve-pnet-patches (DPkg::Post-Invoke) and pnet-azam-postupgrade.path (watching pnetlab-go*.list, lvm2*.list, apport.list, qemu-system-x86*.list) / eve-pnet-postupgrade.path (watching pnetlab-go*.list).", bold_prefix="2. APT + Systemd Triggers: ")
     add_bullet(doc, "When pnetlab-go changes version, stale .orig / .backup-* files are purged automatically before re-applying binary/UI patches, Studio skins (preserving /etc/pnetlab/azam-skin.conf), and role-aware eve-pnet overlays (detecting /etc/pnetlab/role.conf).", bold_prefix="3. Version-Safe Rollback Hygiene: ")
     add_code_block(doc,
 r"""# Inspect Solution 1 self-healing state and recent runs

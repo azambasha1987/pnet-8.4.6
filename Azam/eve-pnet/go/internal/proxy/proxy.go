@@ -122,7 +122,11 @@ func New(upstreamBase string, ac *auth.Client) (*Handler, error) {
 			inXFH := pr.In.Header.Get("X-Forwarded-Host")
 			inXFP := pr.In.Header.Get("X-Forwarded-Proto")
 			pr.SetURL(u)
-			pr.SetXForwarded()
+			if trustProxy {
+				pr.SetXForwarded()
+			} else if clientIP := auth.ClientIP(pr.In); clientIP != "" {
+				pr.Out.Header.Set("X-Forwarded-For", clientIP)
+			}
 			effHost := inHost
 			if trustProxy && inXFH != "" {
 				effHost = inXFH
@@ -394,29 +398,38 @@ func (h *Handler) enforceConsolePolicyRequest(w http.ResponseWriter, r *http.Req
 	}
 
 	// Block HTML5 console shell & token minting when effective policy is forced native.
-	if strings.HasPrefix(path, "/console/console.html") || strings.HasPrefix(path, "/console/token_mint.php") {
+	isTokenMint := strings.HasPrefix(path, "/console/token_mint.php")
+	isConsoleShell := path == "/console" || path == "/console/" || strings.HasPrefix(path, "/console/index.html") || strings.HasPrefix(path, "/console/console.html")
+	if isConsoleShell || isTokenMint {
 		u, err := h.authClient.Authenticate(r)
 		if err == nil && u != nil {
 			pol := h.authClient.Policies.EffectivePolicy(u.Username, u.Role)
-			proto := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("type")))
 			effective := pol.Default
-			if proto != "" {
-				effective = pol.ModeForProtocol(proto)
-			} else if len(pol.Protocols) > 0 {
-				rawNodes := strings.TrimSpace(r.URL.Query().Get("nodes"))
-				if rawNodes == "" {
-					rawNodes = strings.TrimSpace(r.URL.Query().Get("node"))
-				}
-				if rawNodes != "" {
-					if forcedNative := h.allRequestedNodesForcedNative(r, rawNodes, pol); forcedNative {
+			rawNodes := strings.TrimSpace(r.URL.Query().Get("nodes"))
+			if rawNodes == "" {
+				rawNodes = strings.TrimSpace(r.URL.Query().Get("node"))
+			}
+			if rawNodes != "" {
+				if forcedNative, resolved := h.anyRequestedNodeForcedNative(r, rawNodes, pol); resolved {
+					if forcedNative {
 						effective = auth.ModeNative
+					} else {
+						effective = auth.ModeAny
 					}
 				}
+			} else if proto := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("type"))); proto != "" {
+				effective = pol.ModeForProtocol(proto)
 			}
 			if effective == auth.ModeNative {
-				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				w.WriteHeader(http.StatusForbidden)
-				_, _ = io.WriteString(w, "<!doctype html><html><body><h3>HTML5 console is disabled by administrator policy (forced Native Console).</h3></body></html>")
+				if isTokenMint {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = io.WriteString(w, `{"result":false,"message":"HTML5 console is disabled by administrator policy (forced Native Console)."}`)
+				} else {
+					w.Header().Set("Content-Type", "text/html; charset=utf-8")
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = io.WriteString(w, "<!doctype html><html><body><h3>HTML5 console is disabled by administrator policy (forced Native Console).</h3></body></html>")
+				}
 				return true
 			}
 		}
@@ -424,13 +437,13 @@ func (h *Handler) enforceConsolePolicyRequest(w http.ResponseWriter, r *http.Req
 	return false
 }
 
-func (h *Handler) allRequestedNodesForcedNative(r *http.Request, rawNodes string, pol auth.ConsolePolicyEntry) bool {
+func (h *Handler) anyRequestedNodeForcedNative(r *http.Request, rawNodes string, pol auth.ConsolePolicyEntry) (bool, bool) {
 	type minNode struct {
 		Console string `json:"console"`
 	}
 	nodes, err := auth.FetchUpstreamJSON[map[string]minNode](h.authClient, r, "/api/labs/session/nodes")
 	if err != nil || nodes == nil {
-		return false
+		return false, false
 	}
 	checked := 0
 	for _, id := range strings.Split(rawNodes, ",") {
@@ -440,18 +453,18 @@ func (h *Handler) allRequestedNodesForcedNative(r *http.Request, rawNodes string
 		}
 		n, ok := (*nodes)[id]
 		if !ok {
-			return false
+			continue
 		}
 		checked++
 		proto := strings.ToLower(strings.TrimSpace(n.Console))
 		if proto == "" {
 			proto = "telnet"
 		}
-		if pol.ModeForProtocol(proto) != auth.ModeNative {
-			return false
+		if pol.ModeForProtocol(proto) == auth.ModeNative {
+			return true, true
 		}
 	}
-	return checked > 0
+	return false, checked > 0
 }
 
 func (h *Handler) modifyResponse(resp *http.Response) error {
@@ -614,13 +627,18 @@ func (h *Handler) spliceWebSocket(w http.ResponseWriter, r *http.Request) {
 
 	var wg sync.WaitGroup
 	wg.Add(2)
+	type closeWriter interface {
+		CloseWrite() error
+	}
 	splice := func(dst net.Conn, src net.Conn) {
 		defer wg.Done()
 		bufPtr := copyBufPool.Get().(*[]byte)
 		defer copyBufPool.Put(bufPtr)
 		_, _ = io.CopyBuffer(dst, src, *bufPtr)
-		if tc, ok := dst.(*net.TCPConn); ok {
-			_ = tc.CloseWrite()
+		if cw, ok := dst.(closeWriter); ok {
+			_ = cw.CloseWrite()
+		} else {
+			_ = dst.Close()
 		}
 	}
 	go splice(upConn, clientConn)

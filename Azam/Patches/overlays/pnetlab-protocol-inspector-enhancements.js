@@ -194,9 +194,12 @@
 
     // Drag safety clamp below #pnetlab-quickbar (PI-BUG-05)
     var bar = modal.querySelector('.pi-bar');
-    if (bar) {
+    if (bar && !window.__pnqPiGlobalClampBound) {
+      window.__pnqPiGlobalClampBound = true;
       window.addEventListener('mouseup', function () {
-        if (parseFloat(modal.style.top || '99') < 62) modal.style.top = '64px';
+        document.querySelectorAll('.pi-modal').forEach(function (m) {
+          if (parseFloat(m.style.top || '99') < 62) m.style.top = '64px';
+        });
       });
     }
 
@@ -290,7 +293,8 @@
       exBtn.className = 'pi-enh-btn';
       exBtn.textContent = 'Export JSON';
       exBtn.onclick = function () {
-        var nid = modal.dataset.piNetId || 'trace';
+        var keys = Object.keys(activeEventsByNet);
+        var nid = modal.dataset.piNetId || (activeEventsByNet['default'] ? 'default' : (keys.length === 1 ? keys[0] : 'default'));
         var data = { title: (modal.querySelector('.pi-title') && modal.querySelector('.pi-title').textContent.trim()) || '', events: activeEventsByNet[nid] || [] };
         var blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
         var a = document.createElement('a');
@@ -331,6 +335,7 @@
               var seen = new Set(cur.map(function (e) { return e.seq; }));
               j.events.forEach(function (ev) {
                 if (ev.seq == null || !seen.has(ev.seq)) {
+                  if (ev.seq != null) seen.add(ev.seq);
                   cur.push(ev);
                   if (cur.length > 2000) cur.shift();
                 }
@@ -382,7 +387,11 @@
     scan();
   }
   if (typeof MutationObserver !== 'undefined') {
-    new MutationObserver(scan).observe(document.documentElement, { childList: true, subtree: true });
+    var piScanTimer = 0;
+    new MutationObserver(function () {
+      if (piScanTimer) return;
+      piScanTimer = setTimeout(function () { piScanTimer = 0; scan(); }, 60);
+    }).observe(document.documentElement, { childList: true, subtree: true });
   }
 
   window.__pnqPiEnhancer = {

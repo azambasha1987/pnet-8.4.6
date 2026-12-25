@@ -655,7 +655,8 @@ def decide(paths):
     best_flagged = next((p["id"] for p in paths if p.get("best")), None)
     if best_flagged:
         winner = best_flagged
-    if decided_at is None and len(paths) > 1 and not mp_set:
+    valid_paths = [p for p in paths if p.get("valid", True)]
+    if decided_at is None and len(valid_paths) > 1 and not mp_set:
         decided_at = "Oldest path / device tiebreak"
     return {"winner": winner, "decided_at": decided_at, "rungs": rungs,
             "multipath": sorted(mp_set) if mp_set else [],

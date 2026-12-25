@@ -82,7 +82,14 @@ export function parseConfigInterfaces(rawText) {
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
     const trimmed = raw.trim();
-    if (!trimmed || trimmed.startsWith('!') || trimmed.startsWith('#')) continue;
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    if (trimmed.startsWith('!')) {
+      cur = null;
+      continue;
+    }
+    if (!/^\s/.test(raw) && /^(?:router|policy-map|class-map|vrf\s+definition|route-map|control-plane|line|banner|crypto|ip\s+access-list|ipv6\s+access-list|snmp-server|aaa)\b/i.test(trimmed)) {
+      cur = null;
+    }
 
     // Junos flat `set` syntax
     let m = trimmed.match(/^set\s+interfaces\s+(\S+)\s+(.*)$/i);
@@ -375,12 +382,14 @@ export function initLinkHoverHUD() {
   tetherSvg.appendChild(tetherLine);
   document.body.appendChild(tetherSvg);
 
-  // Fetch cluster host IPs once lazily if needed
-  apiJSON('/status/api.php?action=getClusterInfo').then((r) => {
-    const hosts = r?.data?.hosts || r?.data || [];
-    if (Array.isArray(hosts)) {
-      for (const h of hosts) {
-        if (h?.id != null && h?.ip) satHostMap[String(h.id)] = String(h.ip);
+  // Fetch cluster host IPs once lazily if needed (matches /cluster/api.php?action=status)
+  apiJSON('/cluster/api.php?action=status').then((r) => {
+    const sats = r?.satellites || r?.data?.satellites || r?.data?.hosts || [];
+    if (Array.isArray(sats)) {
+      for (const h of sats) {
+        if (h?.id != null && (h?.host_ip || h?.ip) && (h?.host_status == null || Number(h.host_status) === 1)) {
+          satHostMap[String(h.id)] = String(h.host_ip || h.ip);
+        }
       }
     }
   }).catch(() => {});
@@ -1160,7 +1169,7 @@ export function initLinkHoverHUD() {
 
   // Restore saved pinned cards cleanly once links load (handles slow/large labs too)
   let pinsRestored = false;
-  const restorePins = () => {
+  function restorePins() {
     if (pinsRestored) return;
     try {
       const raw = localStorage.getItem(PINS_PREFIX + labKey());

@@ -4,7 +4,7 @@
 **Hosts Measured:** `R9-Master` (`192.168.1.23`, `pnetlab`, 31,406 MiB RAM, AMD `svm`) & `Desktop-SAT` (`192.168.1.8`, `r9-sat2`, 62,834 MiB RAM) *(Note: `R7-SAT` `192.168.1.18` was powered off during rollout)*  
 **Before Capture:** `2026-12-16T05:43:41Z` (pre-patch running state on `8.4.1resolute1`)  
 **After Capture:** `2026-12-16T06:42:30Z` (`R9-Master`) / `2026-12-16T06:42:40Z` (`Desktop-SAT`) after `apply-fixes.sh --host-only --no-apt`, `20/20` historical test-suite verification, and restarting all 8 WLC/AP/WiFi nodes.  
-**8.4.6resolute1 Applicability:** All WLC/cVAP/WiFi template clamps (`c9800cl`/`cvap`/`cwificlient`), `pnet-qemu-wrapper` flags, rebased `config_cat9kv.py` Day-0 serial push, and `sanitize-labs.py` v14 debounces carry forward identically onto `8.4.6resolute1` (covered by `Test 20` in `Azam/Patches/scripts/test-suite.py` `36/36`; `Test 30` validates Cert Track `iol`/`cat9kvuadp`/`ise`/`winserver` sanitizer polish & idempotency).
+**8.4.6resolute1 Applicability:** All WLC/cVAP/WiFi template clamps (`c9800cl`/`cvap`/`cwificlient`), `pnet-qemu-wrapper` flags, rebased `config_cat9kv.py` Day-0 serial push, and `sanitize-labs.py` v14 debounces carry forward identically onto `8.4.6resolute1` (covered by `Test 20` in `Azam/Patches/scripts/test-suite.py`; `Test 30` validates Cert Track `iol`/`cat9kvuadp`/`ise`/`winserver` sanitizer v14 polish & idempotency). Live VM execution via `sudo bash Azam/Patches/apply-fixes.sh --verify-all` remains the runtime verification gate for `8.4.6resolute1`.
 
 ---
 

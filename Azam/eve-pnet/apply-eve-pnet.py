@@ -163,10 +163,13 @@ def link_qemu_hooks(sys_root, backup_root, hook_target="/usr/local/sbin/eve-pnet
             elif os.path.isfile(cand):
                 rel = os.path.relpath(cand, sys_root) if sys_root != "/" else cand.lstrip("/")
                 bfile = os.path.join(backup_root, rel)
+                real_sibling = cand + ".real"
                 if not dry_run:
                     os.makedirs(os.path.dirname(bfile), exist_ok=True)
                     shutil.copy2(cand, bfile)
-                recorded[cand] = {"type": "file", "backup": bfile}
+                    if not os.path.exists(real_sibling):
+                        shutil.copy2(cand, real_sibling)
+                recorded[cand] = {"type": "file", "backup": bfile, "real_sibling": real_sibling}
 
         if not dry_run:
             tmp_link = cand + f".eve.lnk.{os.getpid()}"
@@ -431,6 +434,22 @@ def check_state(args):
             sock_ov = pjoin(root, "/etc/systemd/system/pnetlab-webd.socket.d/override.conf")
             if not os.path.isfile(sock_ov):
                 failures.append("missing /etc/systemd/system/pnetlab-webd.socket.d/override.conf")
+            wconf = pjoin(root, "/etc/pnetlab/webd.conf")
+            if os.path.isfile(wconf):
+                wtxt = open(wconf, "r", encoding="utf-8", errors="ignore").read()
+                if not re.search(r"(?m)^[ \t]*trust_forwarded[ \t]*=[ \t]*yes[ \t]*$", wtxt):
+                    failures.append("webd.conf missing trust_forwarded = yes")
+        hook_target = "/usr/local/sbin/eve-pnet-qemu-mac-hook"
+        for qbin in sorted(glob.glob(pjoin(root, "/opt/qemu-*/bin/qemu-system-*"))):
+            if qbin.endswith(".real") or not os.path.lexists(qbin):
+                continue
+            if os.path.islink(qbin):
+                if os.readlink(qbin) != hook_target:
+                    failures.append(f"QEMU symlink drifted: {qbin} -> {os.readlink(qbin)}")
+            elif os.path.isfile(qbin):
+                if os.name == "nt" and root != "/" and open(qbin, "r", encoding="utf-8", errors="ignore").read().strip() == f"SYMLINK:{hook_target}":
+                    continue
+                failures.append(f"QEMU binary replaced (not symlinked to mac-hook): {qbin}")
         if root == "/":
             for unit in ("pnet-extd.service", "pnetlab-webd.socket", "pnetlab-webd.service", "eve-pnet-postupgrade.path"):
                 rc, out, _ = run_cmd(["systemctl", "is-active", unit], root=root)
@@ -470,7 +489,7 @@ def rollback_all(args):
     if os.path.isdir(backup_root) and not dry:
         for dp, _, fns in os.walk(backup_root):
             for fn in fns:
-                if fn == "qemu-symlinks.json" or fn.endswith((".pre-pending.json", ".pre-pending.conf", ".pre-san")):
+                if fn in ("qemu-symlinks.json", "nat0-pending-cidr.txt") or fn.endswith((".pre-pending.json", ".pre-pending.conf", ".pre-san")):
                     continue
                 bfile = os.path.join(dp, fn)
                 rel = os.path.relpath(bfile, backup_root).replace("\\", "/")
@@ -514,7 +533,7 @@ def rollback_all(args):
         except OSError:
             pass
 
-    for abs_dir in ("/opt/unetlab/html/ext", "/usr/local/lib/eve-pnet"):
+    for abs_dir in ("/opt/unetlab/html/ext", "/usr/local/lib/eve-pnet", "/var/lib/eve-pnet/backups"):
         td = pjoin(root, abs_dir)
         if os.path.isdir(td) and not dry:
             shutil.rmtree(td)
@@ -524,7 +543,8 @@ def rollback_all(args):
         run_cmd(["systemctl", "unmask", "pnetlab-webd.socket"], root=root)
         run_cmd(["systemctl", "daemon-reload"], root=root)
         run_cmd(["systemctl", "reset-failed", "pnetlab-webd.service", "pnetlab-webd.socket"], root=root)
-        run_cmd(["systemctl", "start", "pnetlab-webd.socket"], root=root)
+        if not is_apache_active(root=root):
+            run_cmd(["systemctl", "start", "pnetlab-webd.socket"], root=root)
         run_cmd(["systemctl", "start", "pnetlab-webd.service"], root=root)
 
     print("[OK] Rollback complete — stock PNETLab state restored cleanly.")

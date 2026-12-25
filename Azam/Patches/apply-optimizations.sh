@@ -789,7 +789,9 @@ if [ "$IS_DRYRUN" -eq 0 ]; then
         log_ok "pnet-lab-sanitizer watcher/timer disabled on Satellite role."
     fi
 else
-    if [ -f /usr/local/bin/pnet-fix-ise-virtio.py ]; then
+    if [ -f "$SCRIPT_DIR/scripts/fix-ise-virtio.py" ]; then
+        python3 "$SCRIPT_DIR/scripts/fix-ise-virtio.py" --check --quiet || log_drift "Cisco ISE image initramfs/discard drift"
+    elif [ -f /usr/local/bin/pnet-fix-ise-virtio.py ]; then
         python3 /usr/local/bin/pnet-fix-ise-virtio.py --check --quiet || log_drift "Cisco ISE image initramfs/discard drift"
     fi
     systemctl is-active --quiet pnet-compact-overlays.timer 2>/dev/null || log_drift "pnet-compact-overlays.timer is not active"
@@ -984,9 +986,17 @@ else:
         shutil.rmtree(tmp_dst, ignore_errors=True)
     shutil.copytree(src, tmp_dst, ignore=_ignore)
     old_dst = f"{dst}.old.{os.getpid()}"
+    if os.path.exists(old_dst):
+        shutil.rmtree(old_dst, ignore_errors=True)
     if os.path.exists(dst):
         os.replace(dst, old_dst)
-    os.replace(tmp_dst, dst)
+    try:
+        os.replace(tmp_dst, dst)
+    except Exception:
+        if os.path.exists(old_dst) and not os.path.exists(dst):
+            os.replace(old_dst, dst)
+        shutil.rmtree(tmp_dst, ignore_errors=True)
+        raise
     if os.path.exists(old_dst):
         shutil.rmtree(old_dst, ignore_errors=True)
     for sub in ("apply-fixes.sh", "apply-optimizations.sh", "overlays/pnet-qemu-wrapper", "overlays/pnet-docker-wrapper", "overlays/pnet-nsenter-wrapper", "overlays/createdosdisk.sh", "overlays/createdosdisk_vios.sh", "overlays/iol-cmd.py", "overlays/config_vios.py", "overlays/config_viosl2.py", "overlays/config_asav.py", "overlays/config_vtedge.py", "overlays/config_c8000vcm.py", "overlays/config_csr1000v.py", "overlays/config_cat9kv.py", "scripts/sanitize-labs.py", "scripts/fix-ise-virtio.py", "scripts/compact-overlays.py", "scripts/optimize-templates.py", "scripts/vios_config_normalizer.py", "scripts/pnet-sat-orphan-cleanup.py", "scripts/pnet-ksm-burst.py", "scripts/setup-zram.sh", "system/pnet-azam-selfheal", "system/pnet-post-ovfstartup.sh", "system/pnet-rrsync", "system/99pnetlabclean/module-setup.sh"):

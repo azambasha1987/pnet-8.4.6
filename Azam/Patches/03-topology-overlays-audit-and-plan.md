@@ -39,7 +39,7 @@
    - **Frontend Bundle & CSS (`lab-shell.*.js`, `pnetlab-topology-overlay.css`, `themes/*/index.html`):**
      - Adjust `.pnq-ov-panel` default `top` to `58px` and `max-height: calc(100% - 70px)` in `lab-shell` / overlay CSS so it cleanly clears `.pnq-undo-bar` and `#pnq-nh-pill`.
      - Ensure `Gi()` refreshes `/pnq-overlay.php?list=1` cleanly when opening `.pnq-ov-panel` even if nodes booted earlier (`OV-BUG-04`).
-     - Deploy `Azam/Patches/overlays/pnetlab-topology-overlays-enhancements.js` (`?v=azamov1`) cleanly into `themes/*/js/` and `themes/*/index.html`, preserving existing `?v=...` tags (`?v=azam3`, `?v=azampi1`).
+     - Deploy `Azam/Patches/overlays/pnetlab-topology-overlays-enhancements.js` (dynamic `?v=azam-<sha8>`) cleanly into `themes/*/js/` and `themes/*/index.html`, preserving existing `?v=...` tags.
 2. **`Azam/Patches/overlays/pnetlab-topology-overlays-enhancements.js`** (100% Pure Vanilla JS + scoped CSS, zero runtime CPU/RAM when idle):
    - `OV-BUG-01` CSS/DOM safety clamp (`top: 58px` initial + drag clamp `>= 58px`, never clipped behind Undo/Notifications).
    - **Live Prefix / VLAN Filter Input + Protocol Chips** (`All` / `O` / `B` / `D` / `S` / `C`) injected into `.pnq-ov-p-list` when choosing prefixes/VLANs.

@@ -59,7 +59,7 @@ def _sha8(path):
     return "azam-" + h.hexdigest()[:8]
 
 
-def _atomic_write(path, content, mode=0o644):
+def _atomic_write(path, content, mode=0o644, chown_www=True):
     parent = os.path.dirname(path) or "."
     os.makedirs(parent, exist_ok=True)
     tmp = os.path.join(parent, f".{os.path.basename(path)}.tmp.{os.getpid()}")
@@ -67,7 +67,7 @@ def _atomic_write(path, content, mode=0o644):
         f.write(content.replace("\r\n", "\n"))
     os.chmod(tmp, mode)
     os.replace(tmp, path)
-    if os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() == 0:
+    if chown_www and os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() == 0:
         try:
             import grp, pwd
             os.chown(path, pwd.getpwnam("www-data").pw_uid, grp.getgrnam("www-data").gr_gid)
@@ -173,7 +173,7 @@ def apply_or_check(root="/", default_skin=None, dry_run=False, check_mode=False)
         if not dry_run and not check_mode:
             if resolved_skin:
                 os.makedirs(os.path.dirname(skin_conf), exist_ok=True)
-                _atomic_write(skin_conf, f"default_skin={resolved_skin}\n", 0o644)
+                _atomic_write(skin_conf, f"default_skin={resolved_skin}\n", 0o644, chown_www=False)
             elif os.path.isfile(skin_conf):
                 os.remove(skin_conf)
 
@@ -237,12 +237,13 @@ def apply_or_check(root="/", default_skin=None, dry_run=False, check_mode=False)
             if check_mode or dry_run:
                 log(f"APT post-upgrade hook missing/stale: {APT_HOOK_PATH}", "WARN" if check_mode else "PLAN")
             else:
-                _atomic_write(APT_HOOK_PATH, hook_cmd, 0o644)
+                _atomic_write(APT_HOOK_PATH, hook_cmd, 0o644, chown_www=False)
                 log(f"Installed APT self-heal hook: {APT_HOOK_PATH}", "APPLIED")
 
     if root == "/" and check_mode:
         for src, dst in ((CSS_SRC, os.path.join(STAGE_DIR, "overlays", "pnetlab-azam-skins.css")),
-                         (JS_SRC, os.path.join(STAGE_DIR, "overlays", "pnetlab-azam-skins.js"))):
+                         (JS_SRC, os.path.join(STAGE_DIR, "overlays", "pnetlab-azam-skins.js")),
+                         (os.path.abspath(__file__), os.path.join(STAGE_DIR, "scripts", "install-azam-skins.py"))):
             if not os.path.isfile(dst) or _sha8(dst) != _sha8(src):
                 log(f"Staged bundle out of sync: {dst}", "WARN")
                 ok = False

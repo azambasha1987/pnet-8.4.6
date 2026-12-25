@@ -35,7 +35,7 @@ All fixes and enhancements are packaged as an idempotent `Azam/Patches` module i
 ### 2.1 New & Updated Files in `Azam/Patches/`
 | File | Role |
 | :--- | :--- |
-| `Azam/Patches/scripts/patch-network-watcher.py` | Idempotent `--apply` / `--dry-run` / `--check` / `--rollback` patcher updating: (1) `lab-shell.*.js` (`JK` styles, `Me()` interface normalization, `pagehide`/`beforeunload` beacon teardown, quick presets & mini top-flows counter), (2) `themes/default/css/pnetlab-network-watcher.css` (neutralizes conflicting `30px` `!important` / `680px` overrides cleanly + `?v=azam4` cache-bust on `themes/default/index.html`), and (3) `/opt/unetlab/scripts/pnetlab-linkwatchd.py` (mode-aware decode fast-path + flood/dropped telemetry). |
+| `Azam/Patches/scripts/patch-network-watcher.py` | Idempotent `--apply` / `--dry-run` / `--check` / `--rollback` patcher updating: (1) `lab-shell.*.js` (`JK` styles, `Me()` interface normalization, `pagehide`/`beforeunload` beacon teardown, quick presets & mini top-flows counter), (2) `themes/default/css/pnetlab-network-watcher.css` (neutralizes conflicting `30px` `!important` / `680px` overrides cleanly + dynamic `?v=azam-<sha8>` cache-bust on `themes/default/index.html`), and (3) `/opt/unetlab/scripts/pnetlab-linkwatchd.py` (mode-aware decode fast-path + flood/dropped telemetry). |
 | `Azam/Patches/apply-fixes.py` | Registers `("patch-network-watcher.py", "Network Watcher UI/lifecycle fixes & enhancements")` in `HOST_PATCH_SCRIPTS` so `--check`, `--rollback`, `--host-only`, and APT post-upgrade reconcile run it automatically. |
 | `Azam/Patches/scripts/test-suite.py` | Adds **Optimization 31: Universal Network Watcher Fixes & Telemetry** to verify patch presence and runtime health. |
 
@@ -80,7 +80,7 @@ All fixes and enhancements are packaged as an idempotent `Azam/Patches` module i
 
 ### Phase 3 — UI Quick Bundles & Backend Fast-Path (`Azam/Patches` Scope)
 1. **1-Click Quick Debug Bundles:** Top chip strip (`OSPF+BGP`, `STP+CDP+LLDP`, `ARP+ICMP`) populating multi-filter setups in one click inside `.pnq-nw-panel`.
-2. **`pnetlab-linkwatchd.py` Smart Decode Fast-Path + Burst Telemetry:** Check `now - st["last_sum_ts"] >= self.interval` **before** slicing/copying `self.buf[:min(wirelen, SNAPLEN)]` or calling `describe_packet()`, eliminating per-packet decode overhead between sample windows while preserving exact `pps` / `total` / `last_ts`, and emit `"capped": True` if `MAX_READS_PER_TICK` saturates so the UI shows `⚠ Flood capped`.
+2. **`pnetlab-linkwatchd.py` Smart Decode Fast-Path + Burst Telemetry:** Check `now - st["last_sum_ts"] >= self.interval` **before** slicing/copying `self.buf[:min(wirelen, SNAPLEN)]` or calling `describe_packet()`, eliminating per-packet decode overhead between sample windows while preserving exact `pps` / `total` / `last_ts`, and emit `"capped": {t: True for t in self.capped_taps}` if `MAX_READS_PER_TICK` saturates so the UI shows `⚠ Flood capped`.
 
 ---
 

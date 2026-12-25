@@ -1542,7 +1542,7 @@ iface nat0 inet static
     bridge_stp off
     address 10.0.137.254
     netmask 255.255.255.0
-    postup ip link set nat0 address 00:aa:aa:aa:aa:aa
+    post-up ip link set nat0 address 00:aa:aa:aa:aa:aa
     up systemctl --no-block restart udhcpd
 IFACES
 fi

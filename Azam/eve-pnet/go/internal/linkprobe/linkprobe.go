@@ -434,7 +434,7 @@ func InspectDocker(ctx context.Context, cli *dockerext.Client, containerKey stri
 			for _, n := range names {
 				s, _ := n.(string)
 				s = strings.TrimPrefix(s, "/")
-				if s == containerKey || strings.Contains(s, containerKey) {
+				if s == containerKey {
 					matched = true
 					break
 				}

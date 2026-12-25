@@ -278,8 +278,12 @@
   function renderDistDrawer(panel) {
     var drawer = panel && panel.querySelector('.pnq-ov-dist');
     if (!drawer || drawer.style.display === 'none') return;
-    drawer.innerHTML = '';
     var res = latestResult || {};
+    var sig = '';
+    try { sig = JSON.stringify(res); } catch (_) { sig = String(Date.now()); }
+    if (drawer.dataset.pnqSig === sig && drawer.childNodes.length > 0) return;
+    drawer.dataset.pnqSig = sig;
+    drawer.innerHTML = '';
     var dist = res.dist || {};
     var keys = Object.keys(dist);
     if (keys.length) {
@@ -477,7 +481,11 @@
     scan();
   }
   if (typeof MutationObserver !== 'undefined') {
-    ovMo = new MutationObserver(scan);
+    var ovScanTimer = 0;
+    ovMo = new MutationObserver(function () {
+      if (ovScanTimer) return;
+      ovScanTimer = setTimeout(function () { ovScanTimer = 0; scan(); }, 60);
+    });
     ovMo.observe(document.documentElement, { childList: true, subtree: true });
   }
 

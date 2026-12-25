@@ -111,11 +111,6 @@ func handleNet(ctx context.Context, cmd string, args []string) error {
 			return err
 		}
 		st := netadmin.LoadState("")
-		_ = common.AtomicWriteJSON(filepath.Join(common.BackupRoot, "network-state.pre-pending.json"), st, 0o640)
-		if bU, eU := os.ReadFile(netadmin.UdhcpdConfPath); eU == nil {
-			_ = common.AtomicWriteFile(filepath.Join(common.BackupRoot, "udhcpd-pnet.pre-pending.conf"), bU, 0o640)
-		}
-
 		routes := netadmin.DiscoverHostRoutes(ctx, "", sub.SatelliteIPs)
 		if strings.TrimSpace(sub.Nat0CIDR) != "" {
 			res, err := netadmin.CheckCollisions(sub.Nat0CIDR, routes, "nat0")
@@ -134,13 +129,24 @@ func handleNet(ctx context.Context, cmd string, args []string) error {
 			}
 		}
 		newMasked := ""
-		if sub.Nat0CIDR != "" && sub.Nat0CIDR != "10.0.137.0/24" {
+		if sub.Nat0CIDR != "" {
 			if _, _, nm, rerr := netadmin.RenderUdhcpdConf("", sub.Nat0CIDR, sub.Nat0DNS); rerr != nil {
 				return rerr
-			} else {
+			} else if sub.Nat0CIDR != "10.0.137.0/24" {
 				newMasked = nm
-				_ = common.AtomicWriteFile(filepath.Join(common.BackupRoot, "nat0-pending-cidr.txt"), []byte(nm+"\n"), 0o640)
 			}
+		}
+		// Save original pre-pending backup only after all validation succeeds (and preserve if already armed).
+		preStatePath := filepath.Join(common.BackupRoot, "network-state.pre-pending.json")
+		preUdhcpPath := filepath.Join(common.BackupRoot, "udhcpd-pnet.pre-pending.conf")
+		if _, statErr := os.Stat(preStatePath); os.IsNotExist(statErr) {
+			_ = common.AtomicWriteJSON(preStatePath, st, 0o640)
+			if bU, eU := os.ReadFile(netadmin.UdhcpdConfPath); eU == nil {
+				_ = common.AtomicWriteFile(preUdhcpPath, bU, 0o640)
+			}
+		}
+		if newMasked != "" {
+			_ = common.AtomicWriteFile(filepath.Join(common.BackupRoot, "nat0-pending-cidr.txt"), []byte(newMasked+"\n"), 0o640)
 		}
 		prevState := st
 		st.Subnets = sub

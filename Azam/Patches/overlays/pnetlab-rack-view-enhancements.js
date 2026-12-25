@@ -275,8 +275,10 @@
     if (parseFloat(panel.style.top) !== clampedTop) panel.style.top = Math.round(clampedTop) + 'px';
     if (panel.style.left) {
       var curLeft = parseFloat(panel.style.left);
-      var clampedLeft = Math.max(12, Math.min(vw - 260, curLeft));
-      if (curLeft !== clampedLeft) panel.style.left = Math.round(clampedLeft) + 'px';
+      if (isFinite(curLeft)) {
+        var clampedLeft = Math.max(12, Math.min(vw - 260, curLeft));
+        if (curLeft !== clampedLeft) panel.style.left = Math.round(clampedLeft) + 'px';
+      }
     }
   }
 

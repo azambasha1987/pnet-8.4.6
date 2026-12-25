@@ -114,7 +114,7 @@ if [ -n "$TARGET_PID" ] && [ "$HAS_MOUNT" -eq 1 ] && [ "$HAS_NET" -eq 1 ]; then
             ;;
         sh|bash)
             case "$CMD_STR" in
-                *"ip "*|*"/sbin/ip"*|*"/usr/sbin/ip"*) _STRIP_MNT=1 ;;
+                ip|ip\ *|*" ip "*|*"/sbin/ip"*|*"/usr/sbin/ip"*|*"&&ip "*|*";ip "*|*"|ip "*) _STRIP_MNT=1 ;;
             esac
             ;;
     esac
@@ -123,22 +123,39 @@ if [ -n "$TARGET_PID" ] && [ "$HAS_MOUNT" -eq 1 ] && [ "$HAS_NET" -eq 1 ]; then
         TOTAL=$#
         I=0
         IN_CMD=0
+        EXP_NEXT=0
         OPT_STOP=$((CMD_IDX > 0 ? CMD_IDX : TOTAL + 1))
         while [ "$I" -lt "$TOTAL" ]; do
             I=$((I + 1))
             CUR="$1"
             shift
             if [ "$IN_CMD" -eq 0 ] && [ "$I" -lt "$OPT_STOP" ]; then
+                if [ "$EXP_NEXT" -eq 1 ]; then
+                    EXP_NEXT=0
+                    set -- "$@" "$CUR"
+                    continue
+                fi
                 case "$CUR" in
                     --)
                         IN_CMD=1
                         set -- "$@" "$CUR"
                         ;;
+                    -t|-S|-G|-r|-w|-R|-Z|--target|--setuid|--setgid|--root|--wd|--root-dir|--context)
+                        EXP_NEXT=1
+                        set -- "$@" "$CUR"
+                        ;;
                     -m|--mount|--mount=*)
                         ;;
                     -[!-]*m*)
-                        STRIPPED="$(printf '%s' "$CUR" | tr -d 'm')"
-                        [ "$STRIPPED" != "-" ] && set -- "$@" "$STRIPPED"
+                        case "$CUR" in
+                            -t?*|-S?*|-G?*|-r?*|-w?*|-R?*|-Z?*)
+                                set -- "$@" "$CUR"
+                                ;;
+                            *)
+                                STRIPPED="$(printf '%s' "$CUR" | tr -d 'm')"
+                                [ "$STRIPPED" != "-" ] && set -- "$@" "$STRIPPED"
+                                ;;
+                        esac
                         ;;
                     *)
                         set -- "$@" "$CUR"

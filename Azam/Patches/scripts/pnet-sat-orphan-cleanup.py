@@ -424,7 +424,7 @@ def run_sweep(dry_run=False, check_mode=False, immediate=False, min_age=120, sta
 
 MASTER_STATE_FILE = "/run/pnet-master-iol-cleanup.json"
 PNETLAB_DB = "/var/lib/pnetlab/db/pnetlab.db"
-IOL_PROC_RE = re.compile(r"(?:^|/)(?:iol_wrapper|i86bi_Linux[^/\s]*)$", re.IGNORECASE)
+IOL_PROC_RE = re.compile(r"(?:^|/)(?:iol_wrapper|i86bi[_-]linux[^/\s]*)$", re.IGNORECASE)
 TMP_NODE_RE = re.compile(r"^/opt/unetlab/tmp/(\d+)/(\d+)(?:/|$)")
 
 
@@ -583,7 +583,7 @@ def run_master_safe_sweep(dry_run=False, check_mode=False, immediate=False, min_
                 names = [f"{it['kind']}:{it['name']}" for it in all_cands]
                 print(f"[-] Found {len(all_cands)} Master orphan IOL/TAP(s): {', '.join(names)}")
             return 1
-        print(f"[+] Master clean: /opt/unetlab 0755, 0 orphan IOL processes/TAPs (db_running={found['running_count']}).")
+        print(f"[+] Master clean: 0 orphan IOL processes/TAPs (db_running={found['running_count']}).")
         return 0
 
     if dry_run:

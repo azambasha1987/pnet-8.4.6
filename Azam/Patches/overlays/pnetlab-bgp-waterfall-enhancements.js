@@ -177,12 +177,15 @@
       });
     }
 
-    document.addEventListener('mouseup', function () {
-      if (document.body.contains(modal)) clampModal(modal);
-    });
-    window.addEventListener('resize', function () {
-      if (document.body.contains(modal)) clampModal(modal);
-    });
+    if (!window.__pnqBwGlobalClampBound) {
+      window.__pnqBwGlobalClampBound = true;
+      document.addEventListener('mouseup', function () {
+        document.querySelectorAll('.bw-modal').forEach(clampModal);
+      });
+      window.addEventListener('resize', function () {
+        document.querySelectorAll('.bw-modal').forEach(clampModal);
+      });
+    }
   }
 
   function applyPickerFilter(modal) {
@@ -361,8 +364,8 @@
       jsBtn.textContent = 'Export JSON';
       jsBtn.onclick = function () {
         var curPref = (crumbs.querySelector('b') && crumbs.querySelector('b').textContent.trim()) || '';
-        var payload = (latestPath && (!curPref || latestPath.prefix === curPref)) ? latestPath : extractPathDomFallback(modal);
-        payload.markdown = buildWaterfallMarkdown(modal);
+        var basePayload = (latestPath && (!curPref || latestPath.prefix === curPref)) ? latestPath : extractPathDomFallback(modal);
+        var payload = Object.assign({}, basePayload, { markdown: buildWaterfallMarkdown(modal) });
         var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
         var url = URL.createObjectURL(blob);
         var a = document.createElement('a');

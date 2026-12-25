@@ -275,10 +275,14 @@ function createGutter(axis, mode, grid) {
       saveRatio(mode, axis === 'v' ? 'col' : 'row', lastPct);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('blur', onUp);
       window.dispatchEvent(new Event('resize'));
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('blur', onUp);
   });
 
   return g;
@@ -310,7 +314,10 @@ export function applySplitLayout(mode, panesHost) {
 
   if (mode === 'single') {
     if (grid) {
-      grid.querySelectorAll('.ctab-pane').forEach((p) => panesHost.appendChild(p));
+      grid.querySelectorAll('.ctab-pane').forEach((p) => {
+        if (p.dataset.epCapture) p.remove();
+        else panesHost.appendChild(p);
+      });
       grid.remove();
     }
     panesHost.style.display = '';
@@ -433,6 +440,8 @@ export function applySplitLayout(mode, panesHost) {
             oldPane.remove();
           }
         });
+        const staleUndock = acts.querySelector('.ep-undock-cap');
+        if (staleUndock) staleUndock.remove();
         targetPane.style.display = '';
         body.appendChild(targetPane);
         updateCellHeaderMeta(cell, btn.textContent || tabId);
@@ -526,7 +535,10 @@ function dockCaptureFrame(panesHost) {
     ubtn.title = 'Undock capture pane';
     ubtn.onclick = (ev) => {
       ev.stopPropagation();
-      target.innerHTML = '';
+      target.querySelectorAll('.ctab-pane').forEach((p) => {
+        if (p.dataset.epCapture) p.remove();
+        else { p.style.display = 'none'; panesHost.appendChild(p); }
+      });
       ubtn.remove();
       updateCellHeaderMeta(cell, `Pane ${Number(cell.dataset.cellIdx || 0) + 1}`);
     };

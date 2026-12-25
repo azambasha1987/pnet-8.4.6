@@ -370,6 +370,10 @@ func (s *server) handleConsolePolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if r.Method != http.MethodPost {
+		common.WriteErr(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
 	admin, ok := s.requireAdmin(w, r)
 	if !ok {
 		return
@@ -380,7 +384,7 @@ func (s *server) handleConsolePolicy(w http.ResponseWriter, r *http.Request) {
 		Default   auth.Mode            `json:"default"`
 		Protocols map[string]auth.Mode `json:"protocols"`
 	}
-	if err := common.DecodeJSONBody(r, &req); err != nil {
+	if err := common.DecodeJSONBodyLimit(w, r, 16<<10, &req); err != nil {
 		common.WriteErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -431,6 +435,10 @@ func (s *server) handleLogicalMapImage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleLogicalMapAction(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		common.WriteErr(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
 	action := strings.TrimPrefix(r.URL.Path, "/api/ext/logicalmap/")
 	_, sess, ok := s.requireUnlockedLabEdit(w, r, false)
 	if !ok {
@@ -458,7 +466,7 @@ func (s *server) handleLogicalMapAction(w http.ResponseWriter, r *http.Request) 
 			Title    string               `json:"title"`
 			Hotspots []logicalmap.Hotspot `json:"hotspots"`
 		}
-		if err := common.DecodeJSONBody(r, &req); err != nil {
+		if err := common.DecodeJSONBody(w, r, &req); err != nil {
 			common.WriteErr(w, http.StatusBadRequest, "invalid hotspots payload")
 			return
 		}
@@ -473,7 +481,7 @@ func (s *server) handleLogicalMapAction(w http.ResponseWriter, r *http.Request) 
 		var req struct {
 			TabID string `json:"tab_id"`
 		}
-		if err := common.DecodeJSONBody(r, &req); err != nil {
+		if err := common.DecodeJSONBody(w, r, &req); err != nil {
 			common.WriteErr(w, http.StatusBadRequest, "invalid body")
 			return
 		}
@@ -615,7 +623,39 @@ func (s *server) maybeSyncLabFirstMAC(r *http.Request, afterOpen bool) {
 	}
 }
 
+func (s *server) ifaceBelongsToSession(r *http.Request, sess *auth.LabSession, iface string) bool {
+	if iface == "" {
+		return true
+	}
+	if sess == nil || sess.Session <= 0 || !strings.HasPrefix(iface, "vunl") {
+		return false
+	}
+	rest := strings.TrimPrefix(iface, "vunl")
+	nodeSessStr, _, ok := strings.Cut(rest, "_")
+	if !ok {
+		return false
+	}
+	nodeSess, err := strconv.Atoi(nodeSessStr)
+	if err != nil || nodeSess <= 0 {
+		return false
+	}
+	nodes, nerr := s.auth.FetchSessionNodes(r)
+	if nerr != nil {
+		return false
+	}
+	for _, n := range nodes {
+		if n.Session == nodeSess {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *server) handleFirstMACAction(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		common.WriteErr(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
 	action := strings.TrimPrefix(r.URL.Path, "/api/ext/firstmac/")
 	_, sess, ok := s.requireUnlockedLabEdit(w, r, false)
 	if !ok {
@@ -628,7 +668,7 @@ func (s *server) handleFirstMACAction(w http.ResponseWriter, r *http.Request) {
 			FirstMAC   string            `json:"first_mac"`
 			Interfaces map[string]string `json:"interfaces"`
 		}
-		if err := common.DecodeJSONBody(r, &req); err != nil {
+		if err := common.DecodeJSONBody(w, r, &req); err != nil {
 			common.WriteErr(w, http.StatusBadRequest, "invalid request body")
 			return
 		}
@@ -641,12 +681,40 @@ func (s *server) handleFirstMACAction(w http.ResponseWriter, r *http.Request) {
 		common.WriteOK(w, "custom NIC MACs saved", doc)
 
 	case "sync":
+		if _, isAdm := s.requireAdmin(w, r); !isAdm {
+			return
+		}
 		var req struct {
 			Satellites []string `json:"satellites"`
 		}
-		_ = common.DecodeJSONBody(r, &req)
+		if err := common.DecodeJSONBody(w, r, &req); err != nil && !errors.Is(err, io.EOF) {
+			common.WriteErr(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+		allowed := make(map[string]bool)
+		for _, ip := range s.onlineSatelliteIPs(r) {
+			allowed[ip] = true
+		}
+		targetSats := make([]string, 0, len(req.Satellites))
+		if len(req.Satellites) == 0 {
+			for ip := range allowed {
+				targetSats = append(targetSats, ip)
+			}
+		} else {
+			for _, sat := range req.Satellites {
+				sat = strings.TrimSpace(sat)
+				if sat == "" {
+					continue
+				}
+				if !allowed[sat] {
+					common.WriteErr(w, http.StatusForbidden, "satellite IP is not registered/online in cluster")
+					return
+				}
+				targetSats = append(targetSats, sat)
+			}
+		}
 		s.refreshFirstMACSession(r, sess)
-		args := []string{"mac", "sync", sess.ID, strings.Join(req.Satellites, ",")}
+		args := []string{"mac", "sync", sess.ID, strings.Join(targetSats, ",")}
 		if sess.Session > 0 {
 			args = append(args, strconv.Itoa(sess.Session))
 		}
@@ -674,6 +742,10 @@ func (s *server) handleBPFPoll(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleBPFStart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		common.WriteErr(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
 	_, sess, ok := s.requireUnlockedLabEdit(w, r, false)
 	if !ok {
 		return
@@ -685,8 +757,12 @@ func (s *server) handleBPFStart(w http.ResponseWriter, r *http.Request) {
 		Color      string `json:"color"`
 		TimeoutMs  int    `json:"timeout_ms"`
 	}
-	if err := common.DecodeJSONBody(r, &req); err != nil {
+	if err := common.DecodeJSONBody(w, r, &req); err != nil {
 		common.WriteErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if !s.ifaceBelongsToSession(r, sess, req.Interface) {
+		common.WriteErr(w, http.StatusForbidden, "interface does not belong to current lab session")
 		return
 	}
 	af, err := s.bpfMgr.Start(r.Context(), sess.ID, req.LinkKey, req.Interface, req.Expression, req.Color, req.TimeoutMs)
@@ -698,6 +774,10 @@ func (s *server) handleBPFStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleBPFStop(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		common.WriteErr(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
 	_, sess, ok := s.requireUnlockedLabEdit(w, r, false)
 	if !ok {
 		return
@@ -705,7 +785,10 @@ func (s *server) handleBPFStop(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ID string `json:"id"`
 	}
-	_ = common.DecodeJSONBody(r, &req)
+	if err := common.DecodeJSONBody(w, r, &req); err != nil && !errors.Is(err, io.EOF) {
+		common.WriteErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
 	closed := s.bpfMgr.Stop(sess.ID, req.ID)
 	common.WriteOK(w, "kernel BPF filter stopped", map[string]int{"closed": closed})
 }
@@ -725,6 +808,10 @@ func (s *server) handleSubnetsGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleSubnetsAction(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		common.WriteErr(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
 	if _, ok := s.requireAdmin(w, r); !ok {
 		return
 	}
@@ -735,7 +822,7 @@ func (s *server) handleSubnetsAction(w http.ResponseWriter, r *http.Request) {
 			CIDR   string `json:"cidr"`
 			Ignore string `json:"ignore"`
 		}
-		if err := common.DecodeJSONBody(r, &req); err != nil {
+		if err := common.DecodeJSONBody(w, r, &req); err != nil {
 			common.WriteErr(w, http.StatusBadRequest, "invalid body")
 			return
 		}
@@ -794,6 +881,10 @@ func (s *server) handleDockerAction(w http.ResponseWriter, r *http.Request) {
 		common.WriteOK(w, "docker containers", ctrs)
 
 	case "commit":
+		if r.Method != http.MethodPost {
+			common.WriteErr(w, http.StatusMethodNotAllowed, "POST required")
+			return
+		}
 		var req struct {
 			Container string `json:"container"`
 			Repo      string `json:"repo"`
@@ -801,7 +892,7 @@ func (s *server) handleDockerAction(w http.ResponseWriter, r *http.Request) {
 			Comment   string `json:"comment"`
 			Tier      string `json:"tier"` // "" | "standard" | "privileged" | "dind"
 		}
-		if err := common.DecodeJSONBody(r, &req); err != nil {
+		if err := common.DecodeJSONBody(w, r, &req); err != nil {
 			common.WriteErr(w, http.StatusBadRequest, "invalid commit payload")
 			return
 		}
@@ -834,6 +925,10 @@ func (s *server) handleDockerAction(w http.ResponseWriter, r *http.Request) {
 		}
 
 	case "import":
+		if r.Method != http.MethodPost {
+			common.WriteErr(w, http.StatusMethodNotAllowed, "POST required")
+			return
+		}
 		if err := dockerext.CheckFreeDisk("/var/lib/docker", 2<<30); err != nil {
 			common.WriteErr(w, http.StatusInsufficientStorage, err.Error())
 			return
@@ -846,11 +941,15 @@ func (s *server) handleDockerAction(w http.ResponseWriter, r *http.Request) {
 		common.WriteOK(w, "docker image imported cleanly", nil)
 
 	case "sync":
+		if r.Method != http.MethodPost {
+			common.WriteErr(w, http.StatusMethodNotAllowed, "POST required")
+			return
+		}
 		var req struct {
 			Image      string   `json:"image"`
 			Satellites []string `json:"satellites"`
 		}
-		if err := common.DecodeJSONBody(r, &req); err != nil {
+		if err := common.DecodeJSONBody(w, r, &req); err != nil {
 			common.WriteErr(w, http.StatusBadRequest, "invalid sync payload")
 			return
 		}
@@ -890,8 +989,12 @@ func (s *server) handleSyntaxProfiles(w http.ResponseWriter, r *http.Request) {
 		common.WriteOK(w, "syntax profiles", triggers)
 		return
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 16<<10))
-	if err != nil {
+	if r.Method != http.MethodPost {
+		common.WriteErr(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, (16<<10)+1))
+	if err != nil || len(raw) > 16<<10 {
 		common.WriteErr(w, http.StatusBadRequest, "payload exceeds 16 KiB limit")
 		return
 	}
@@ -914,7 +1017,7 @@ func (s *server) handleLinkInfo(w http.ResponseWriter, r *http.Request) {
 		common.WriteErr(w, http.StatusMethodNotAllowed, "GET required")
 		return
 	}
-	_, _, ok := s.requireUnlockedLabEdit(w, r, true)
+	_, sess, ok := s.requireUnlockedLabEdit(w, r, true)
 	if !ok {
 		return
 	}
@@ -945,12 +1048,27 @@ func (s *server) handleLinkInfo(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rawIf = cleanIf
+		if !s.ifaceBelongsToSession(r, sess, rawIf) {
+			common.WriteErr(w, http.StatusForbidden, "interface does not belong to current lab session")
+			return
+		}
 	} else if dockerKey == "" {
 		common.WriteErr(w, http.StatusBadRequest, "iface or docker_key is required")
 		return
 	}
 
 	if satIP != "" {
+		allowed := false
+		for _, ip := range s.onlineSatelliteIPs(r) {
+			if ip == satIP {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			common.WriteErr(w, http.StatusForbidden, "satellite IP is not registered/online in cluster")
+			return
+		}
 		ifArg := rawIf
 		if ifArg == "" {
 			ifArg = "-"

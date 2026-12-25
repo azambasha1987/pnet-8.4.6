@@ -183,15 +183,16 @@ def config_get(handler):
     config = ''
     while True:
         try:
-            k = handler.expect(['--More--', '#'], timeout = longtimeout)
+            k = handler.expect(['--More--', r'\r?\nend\r?\n'], timeout = longtimeout)
         except:
-            print('ERROR: error waiting for "#" prompt.')
+            print('ERROR: error waiting for "end" marker.')
             node_quit(handler)
             return False
-        config += handler.before.decode()
+        config += handler.before.decode(errors='replace')
         if k == 0:
             handler.send(' ')
         else:
+            config += '\nend\n'
             break
     config = re.sub('\x08', '', config, flags=re.DOTALL)
     config = re.sub(' *--More-- *', '', config, flags=re.DOTALL)
@@ -232,6 +233,7 @@ def now():
 # NOT inherit globals set in __main__, so the module global 'filename' is None there.
 # Use the passed-in argument instead (correct under fork/forkserver/spawn).
 def main(action, filename, port):
+    handler = None
     try:
         # Connect to the device
         tmp = conntimeout
@@ -294,8 +296,9 @@ def main(action, filename, port):
         print(type(e))  # the exception instance
         print(e.args)   # arguments stored in .args
         print(e)        # __str__ allows args to be printed directly,
-        node_quit(handler)
-        return False
+        if handler is not None:
+            node_quit(handler)
+        sys.exit(1)
 
 if __name__ == "__main__":
     action = None

@@ -12,6 +12,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 import tempfile
@@ -671,7 +672,7 @@ def sanitize_unl_file(unl_path, upgrade_nic=True, backup_root=BACKUP_ROOT):
                             continue
                         filtered.append(toks_raw[ti])
                         ti += 1
-                    new_opts = " ".join(filtered)
+                    new_opts = shlex.join(filtered)
                 new_opts = re.sub(r"(?:^|\s)-no-hpet(?=\s|$)", " ", new_opts).strip()
 
             if not is_graphical and console in ("telnet", "serial"):

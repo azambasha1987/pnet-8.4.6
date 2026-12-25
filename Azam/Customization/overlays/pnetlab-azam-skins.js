@@ -85,6 +85,7 @@
       return skinId;
     }
     docEl.removeAttribute('data-azam-skin');
+    docEl.style.removeProperty('background');
     docEl.style.removeProperty('--pnq-boot-bg');
     var flowEl = document.querySelector('.pnq-canvas-flow');
     if (flowEl) flowEl.removeAttribute('data-azam-skin');

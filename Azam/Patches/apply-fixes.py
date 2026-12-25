@@ -242,20 +242,44 @@ if [ -n "${_DEF_DEV:-}" ]; then
     fi
 fi
 
-# Prefer active netplan YAML (do NOT read stale /etc/netplan.disabled/*.yaml from pre-install snapshots)
+# Prefer active netplan YAML scoped to primary uplink (skip commented lines & secondary NICs)
 for _np in /etc/netplan/*.yaml; do
     [ -f "$_np" ] || continue
-    if grep -q "addresses:" "$_np"; then
-        _NP_IP=$(grep -A2 "addresses:" "$_np" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+' | head -n1 || true)
+    _NP_INFO=$(python3 - "$_np" "${_DEF_DEV:-}" <<'PYNP' 2>/dev/null || true
+import re, sys
+p, def_dev = sys.argv[1], sys.argv[2]
+raw_lines = [ln for ln in open(p, encoding="utf-8", errors="ignore") if not ln.lstrip().startswith("#")]
+txt = "".join(raw_lines)
+if def_dev:
+    m_dev = re.search(r"(?m)^([ \t]*)" + re.escape(def_dev) + r"[ \t]*:[ \t]*\r?$", txt)
+    if not m_dev:
+        sys.exit(0)
+    dev_indent = len(m_dev.group(1))
+    blk = []
+    for ln in txt[m_dev.end():].splitlines():
+        if not ln.strip():
+            continue
+        cur_indent = len(ln) - len(ln.lstrip(" \t"))
+        if cur_indent <= dev_indent:
+            break
+        blk.append(ln)
+    txt = "\n".join(blk)
+ip_m = re.search(r'addresses\s*:\s*(?:\n\s*-\s*["\']?|\[[^\]]*?["\']?)([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+)', txt)
+gw_m = re.search(r"(?:via|gateway4)\s*:\s*([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)", txt)
+if ip_m:
+    print(f"{ip_m.group(1)}|{gw_m.group(1) if gw_m else ''}")
+PYNP
+    )
+    if [ -n "${_NP_INFO:-}" ]; then
+        _NP_IP="${_NP_INFO%%|*}"
+        _NP_GW="${_NP_INFO#*|}"
         if [ -n "$_NP_IP" ]; then
             _DETECTED_IP="${_NP_IP%/*}"
             _PREFIX="${_NP_IP#*/}"
             _IS_STATIC=1
         fi
-        _NP_GW=$(grep -A3 "routes:" "$_np" 2>/dev/null | grep -oE 'via:[[:space:]]+[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | awk '{print $2}' | head -n1 || true)
-        [ -z "$_NP_GW" ] && _NP_GW=$(grep -oE 'gateway4:[[:space:]]+[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' "$_np" 2>/dev/null | awk '{print $2}' | head -n1 || true)
         [ -n "$_NP_GW" ] && _DEF_GW="$_NP_GW"
-        _NP_DNS=$(grep -A3 "nameservers:" "$_np" 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | grep -vE '^(127\.0\.0\.53|127\.0\.0\.1)$' | head -n1 || true)
+        _NP_DNS=$(grep -v '^[[:space:]]*#' "$_np" 2>/dev/null | grep -A3 "nameservers:" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | grep -vE '^(127\.0\.0\.53|127\.0\.0\.1)$' | head -n1 || true)
         [ -n "$_NP_DNS" ] && _DETECTED_DNS="$_NP_DNS"
     fi
 done
@@ -1362,6 +1386,355 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
         else:
             ok_count += 1
 
+    # 15. Fix stock 8.4.6resolute1 script, logrotate, and systemd defects (Bugs 39-43)
+    # 15a. Executable 0o755 prep_*.sh scripts missing #!/bin/bash shebang (Bug 43)
+    missing_sb_fixed = []
+    missing_sb_dirty = []
+    for sb_name in ("prep_cat9kvq200.sh", "prep_cat9kvuadp.sh", "prep_isrv.sh"):
+        sb_p = os.path.join("/opt/unetlab/config_scripts", sb_name)
+        if not os.path.isfile(sb_p):
+            continue
+        sb_src = open(sb_p, "r", encoding="utf-8", errors="replace").read()
+        if not sb_src.startswith("#!"):
+            if check_mode or dry_run:
+                missing_sb_dirty.append(sb_name)
+            else:
+                if not os.path.exists(sb_p + ".orig"):
+                    shutil.copy2(sb_p, sb_p + ".orig")
+                _atomic_write_text(sb_p, "#!/bin/bash\n" + sb_src, 0o755)
+                missing_sb_fixed.append(sb_name)
+    if missing_sb_dirty:
+        msg = f"Executable script(s) missing shebang: {', '.join(missing_sb_dirty)}"
+        if check_mode:
+            log(f"{msg} (Bug 43 --check failed).", "WARN")
+            fail_count += 1
+        else:
+            log(f"Would prepend #!/bin/bash to {msg} (Dry Run).", "APPLIED")
+            ok_count += 1
+    elif missing_sb_fixed:
+        log(f"Prepended #!/bin/bash to {', '.join(missing_sb_fixed)}.", "APPLIED")
+        ok_count += 1
+
+    # 15b. init_ceos.sh: dead tcp://127.0.0.1:4243 & legacy 3-segment Docker name (Bug 39)
+    init_ceos_p = "/opt/unetlab/config_scripts/init_ceos.sh"
+    if os.path.isfile(init_ceos_p):
+        ic_src = open(init_ceos_p, "r", encoding="utf-8", errors="replace").read()
+        if 'tcp://127.0.0.1:4243' in ic_src or 'DOCKER="$(basename "$(dirname "$path")")-$(basename "$(dirname "$(dirname "$path")")")-$(basename "$path")"' in ic_src:
+            if check_mode or dry_run:
+                if check_mode:
+                    log("init_ceos.sh uses retired tcp://127.0.0.1:4243 or legacy container name (Bug 39 --check failed).", "WARN")
+                    fail_count += 1
+                else:
+                    log("Would patch init_ceos.sh for Unix socket Docker & 8.4.x container name (Dry Run).", "APPLIED")
+                    ok_count += 1
+            else:
+                if not os.path.exists(init_ceos_p + ".orig"):
+                    shutil.copy2(init_ceos_p, init_ceos_p + ".orig")
+                ic_new = ic_src.replace(
+                    'DOCKER="$(basename "$(dirname "$path")")-$(basename "$(dirname "$(dirname "$path")")")-$(basename "$path")"',
+                    '_P_NODE="$(basename "$path")"\n'
+                    '_P_PARENT="$(basename "$(dirname "$path")")"\n'
+                    'if [[ "$_P_NODE" =~ ^[0-9]+$ && "$_P_PARENT" =~ ^[0-9]+$ ]]; then\n'
+                    '\tDOCKER="docker${_P_NODE}"\n'
+                    'else\n'
+                    '\tDOCKER="${_P_PARENT}-$(basename "$(dirname "$(dirname "$path")")")-${_P_NODE}"\n'
+                    'fi',
+                ).replace('DOCKER_CMD=(docker -H "tcp://127.0.0.1:4243")', 'DOCKER_CMD=(docker)')
+                _atomic_write_text(init_ceos_p, ic_new, 0o755)
+                log("Patched init_ceos.sh for local Unix socket Docker & 8.4.x container naming.", "APPLIED")
+                ok_count += 1
+        else:
+            ok_count += 1
+
+    # 15c. prep_c8000vcm.sh: insert startup-config BEFORE closing MIME boundary without mutating startup-config (Bug 40)
+    c8k_p = "/opt/unetlab/config_scripts/prep_c8000vcm.sh"
+    if os.path.isfile(c8k_p):
+        c8k_src = open(c8k_p, "r", encoding="utf-8", errors="replace").read()
+        if r'\$e cat ${1}/startup-config' in c8k_src or r"\$e cat ${1}/startup-config" in c8k_src:
+            if check_mode or dry_run:
+                if check_mode:
+                    log("prep_c8000vcm.sh appends startup-config after MIME closing boundary (Bug 40 --check failed).", "WARN")
+                    fail_count += 1
+                else:
+                    log("Would patch prep_c8000vcm.sh MIME insertion and quoting (Dry Run).", "APPLIED")
+                    ok_count += 1
+            else:
+                if not os.path.exists(c8k_p + ".orig"):
+                    shutil.copy2(c8k_p, c8k_p + ".orig")
+                c8k_new = (
+                    "#!/bin/bash\n"
+                    "# Hardened by Azam/Patches (Bug 40): safe quoting, non-destructive startup-config indent,\n"
+                    "# and insertion BEFORE the closing MIME boundary.\n"
+                    "set -euo pipefail\n"
+                    'NODE_DIR="${1:?usage: $0 <node_dir>}"\n'
+                    'if ! grep -q "username eveconfigscraper" "${NODE_DIR}/startup-config"; then\n'
+                    '\tsed -i \'0,/username \\w/s//username eveconfigscraper privilege 15 secret eveconfigscraper\\n&/\' "${NODE_DIR}/startup-config"\n'
+                    "fi\n"
+                    'if grep -q "MIME-Version:" "${NODE_DIR}/startup-config"; then\n'
+                    '\tcp -f -- "${NODE_DIR}/startup-config" "${NODE_DIR}/ciscosdwan_cloud_init.cfg"\n'
+                    "else\n"
+                    '\tcat > "${NODE_DIR}/ciscosdwan_cloud_init.cfg" << \'ENDOFMIME\'\n'
+                    'Content-Type: multipart/mixed; boundary="===================================="\n'
+                    'MIME-Version: 1.0\n'
+                    '--====================================\n'
+                    '#cloud-config\n'
+                    'vinitparam:\n'
+                    ' - uuid : C8K-00000000-0000-0000-0000-000000000000\n'
+                    ' - otp : 00000000000000000000000000000000\n'
+                    ' - vbond : 203.0.113.1\n'
+                    ' - org : eve-lab\n'
+                    ' - rcc : true\n'
+                    'ca-certs:\n'
+                    '  remove-defaults: false\n'
+                    '--====================================\n'
+                    '#cloud-boothook\n'
+                    'config-transaction\n'
+                    '!\n'
+                    'logging discriminator GO-AWAY mnemonic drops PLATFORM_ERROR\n'
+                    'logging console discriminator GO-AWAY\n'
+                    '!\n'
+                    'line con 0\n'
+                    ' exec-timeout 0 0\n'
+                    ' logging synchronous\n'
+                    ' stopbits 1\n'
+                    'platform console serial\n'
+                    'commit\n'
+                    'ENDOFMIME\n'
+                    '\tsed \'s/^/  /\' "${NODE_DIR}/startup-config" >> "${NODE_DIR}/ciscosdwan_cloud_init.cfg"\n'
+                    '\tprintf \'\\n--====================================--\\n\' >> "${NODE_DIR}/ciscosdwan_cloud_init.cfg"\n'
+                    "fi\n"
+                    'mkisofs -o "${NODE_DIR}/config.iso" -l --iso-level 2 "${NODE_DIR}/ciscosdwan_cloud_init.cfg"\n'
+                )
+                _atomic_write_text(c8k_p, c8k_new, 0o755)
+                log("Patched prep_c8000vcm.sh MIME boundary insertion and quoting.", "APPLIED")
+                ok_count += 1
+        else:
+            ok_count += 1
+
+    # 15d. prep_junosvex.sh: prevent cleanup_failed from running `rm -rfv /virtiob.qcow2` (Bug 41)
+    jv_p = "/opt/unetlab/config_scripts/prep_junosvex.sh"
+    if os.path.isfile(jv_p):
+        jv_src = open(jv_p, "r", encoding="utf-8", errors="replace").read()
+        if "rm -rfv $1/virtiob.qcow2" in jv_src or re.search(r"^\s*cleanup_failed\s*;?\s*$", jv_src, re.M):
+            if check_mode or dry_run:
+                if check_mode:
+                    log("prep_junosvex.sh calls cleanup_failed without $1 (risks rm -rfv /virtiob.qcow2) (Bug 41 --check failed).", "WARN")
+                    fail_count += 1
+                else:
+                    log("Would harden prep_junosvex.sh cleanup_failed quoting (Dry Run).", "APPLIED")
+                    ok_count += 1
+            else:
+                if not os.path.exists(jv_p + ".orig"):
+                    shutil.copy2(jv_p, jv_p + ".orig")
+                jv_new = (
+                    "#!/bin/bash\n"
+                    "# Hardened by Azam/Patches (Bug 41): safe quoting & never deletes /virtiob.qcow2\n"
+                    'NODE_DIR="${1:?usage: $0 <node_dir>}"\n'
+                    'LOOPDEV=""\n'
+                    'cleanup () {\n'
+                    '\techo "Cleaning up..."\n'
+                    '\tumount -f -q "$MNTDIR" 2>/dev/null || true\n'
+                    '\t[ -n "$LOOPDEV" ] && losetup -d "$LOOPDEV" 2>/dev/null || true\n'
+                    '\t[ -n "$STAGING" ] && rm -rfv -- "$STAGING"\n'
+                    '\t[ -n "$MNTDIR" ] && rm -rfv -- "$MNTDIR"\n'
+                    '}\n'
+                    'cleanup_failed () {\n'
+                    '\tcleanup\n'
+                    '\t[ -n "$NODE_DIR" ] && rm -rfv -- "${NODE_DIR}/virtiob.qcow2"\n'
+                    '\texit 1\n'
+                    '}\n'
+                    'STAGING="$(mktemp -d -p /var/tmp)"\n'
+                    'MNTDIR="$(mktemp -d -p /var/tmp)"\n'
+                    'mkdir -p "${STAGING}/config"\n'
+                    'cp -v -- "${NODE_DIR}/startup-config" "${STAGING}/config/juniper.conf" || cleanup_failed\n'
+                    'qemu-img create -f raw "${NODE_DIR}/virtiob.qcow2" 1M || cleanup_failed\n'
+                    'LOOPDEV="$(losetup --show -f "${NODE_DIR}/virtiob.qcow2")" || cleanup_failed\n'
+                    'mkfs.vfat -v -n "vmm-data" "$LOOPDEV" || { echo "Failed to format disk $LOOPDEV; exiting"; cleanup_failed; }\n'
+                    'mount -t vfat "$LOOPDEV" "$MNTDIR" || { echo "Failed to mount metadisk $LOOPDEV; exiting"; cleanup_failed; }\n'
+                    '(cd "$STAGING" && tar cvzf "${MNTDIR}/vmm-config.tgz" .) || cleanup_failed\n'
+                    'cleanup\n'
+                    'echo "Config disk ${NODE_DIR}/virtiob.qcow2 created"\n'
+                    'exit 0\n'
+                )
+                _atomic_write_text(jv_p, jv_new, 0o755)
+                log("Hardened prep_junosvex.sh cleanup_failed and quoting.", "APPLIED")
+                ok_count += 1
+        else:
+            ok_count += 1
+
+    # 15e. opt/ovf/ovfstartup.sh: fix relative sys/fs/cgroup path, protect Exports/*, guard globs & rm -f (Bug 42)
+    ovf_p = "/opt/ovf/ovfstartup.sh"
+    if os.path.isfile(ovf_p):
+        ovf_src = open(ovf_p, "r", encoding="utf-8", errors="replace").read()
+        ovf_new = ovf_src.replace(
+            'rm -f /opt/unetlab/data/Logs/* /opt/unetlab/data/Exports/*',
+            'rm -f /opt/unetlab/data/Logs/*',
+        ).replace(
+            '> sys/fs/cgroup/memory/release_agent',
+            '> /sys/fs/cgroup/memory/release_agent',
+        ).replace(
+            'for i in /sys/class/net/pnet*/bridge/group_fwd_mask  ; do echo 8 > $i ; done',
+            'for i in /sys/class/net/pnet*/bridge/group_fwd_mask ; do [ -e "$i" ] && echo 8 > "$i"; done',
+        ).replace(
+            '\nrm /opt/unetlab/ipv6\n',
+            '\nrm -f /opt/unetlab/ipv6\n',
+        )
+        if ovf_new != ovf_src:
+            if check_mode or dry_run:
+                if check_mode:
+                    log("ovfstartup.sh contains relative release_agent path / Exports wipe / unquoted glob (Bug 42 --check failed).", "WARN")
+                    fail_count += 1
+                else:
+                    log("Would patch ovfstartup.sh Exports protection, release_agent leading '/', and glob guards (Dry Run).", "APPLIED")
+                    ok_count += 1
+            else:
+                if not os.path.exists(ovf_p + ".orig"):
+                    shutil.copy2(ovf_p, ovf_p + ".orig")
+                mode = os.stat(ovf_p).st_mode & 0o777
+                _atomic_write_text(ovf_p, ovf_new, mode or 0o755)
+                log("Patched ovfstartup.sh (Exports preserved, release_agent leading '/', rm -f & glob guard).", "APPLIED")
+                ok_count += 1
+        else:
+            ok_count += 1
+
+    # 15f. /etc/logrotate.d/unetlab: add su www-data www-data and keep Exports/*.zip (rotate 4, not 0) (Bug 42)
+    lr_p = "/etc/logrotate.d/unetlab"
+    if os.path.isfile(lr_p):
+        lr_src = open(lr_p, "r", encoding="utf-8", errors="replace").read()
+        old_lr_blk = (
+            "/opt/unetlab/data/Exports/*.zip {\n"
+            "    weekly\n"
+            "    missingok\n"
+            "    rotate 0\n"
+            "}"
+        )
+        new_lr_blk = (
+            "/opt/unetlab/data/Exports/*.zip {\n"
+            "    su www-data www-data\n"
+            "    weekly\n"
+            "    maxsize 500M\n"
+            "    missingok\n"
+            "    notifempty\n"
+            "    rotate 4\n"
+            "    nocompress\n"
+            "}"
+        )
+        if old_lr_blk in lr_src:
+            if check_mode or dry_run:
+                if check_mode:
+                    log(f"{lr_p} deletes Exports/*.zip weekly with rotate 0 and no su directive (Bug 42 --check failed).", "WARN")
+                    fail_count += 1
+                else:
+                    log(f"Would harden {lr_p} Exports rotation (Dry Run).", "APPLIED")
+                    ok_count += 1
+            else:
+                if not os.path.exists(lr_p + ".orig"):
+                    shutil.copy2(lr_p, lr_p + ".orig")
+                _atomic_write_text(lr_p, lr_src.replace(old_lr_blk, new_lr_blk, 1), 0o644)
+                log(f"Hardened {lr_p} with su www-data www-data and rotate 4 on Exports/*.zip.", "APPLIED")
+                ok_count += 1
+        else:
+            ok_count += 1
+
+    # 15g. prep_xrd.sh idempotency, nicorder.sh empty guard, pnet-host-tuning *.tar.xz
+    xrd_p = "/opt/unetlab/config_scripts/prep_xrd.sh"
+    if os.path.isfile(xrd_p):
+        xs = open(xrd_p, "r", encoding="utf-8", errors="replace").read()
+        if 'echo "XR_FIRST_BOOT_CONFIG=/firstboot.cfg" >> $envfile' in xs:
+            if check_mode or dry_run:
+                if check_mode:
+                    log("prep_xrd.sh appends duplicate XR_FIRST_BOOT_CONFIG lines (--check failed).", "WARN")
+                    fail_count += 1
+                else:
+                    log("Would make prep_xrd.sh XR_FIRST_BOOT_CONFIG idempotent (Dry Run).", "APPLIED")
+                    ok_count += 1
+            else:
+                if not os.path.exists(xrd_p + ".orig"):
+                    shutil.copy2(xrd_p, xrd_p + ".orig")
+                xn = xs.replace(
+                    'echo "XR_FIRST_BOOT_CONFIG=/firstboot.cfg" >> $envfile\n',
+                    '',
+                ).replace(
+                    "grep -v '^XR_INTERFACES=' \"$envfile\" | grep -v '^XR_MGMT_INTERFACES=' > \"$tmp\"",
+                    "grep -v '^XR_INTERFACES=' \"$envfile\" | grep -v '^XR_MGMT_INTERFACES=' | grep -v '^XR_FIRST_BOOT_CONFIG=' > \"$tmp\"\n"
+                    "printf 'XR_FIRST_BOOT_CONFIG=/firstboot.cfg\\n' >> \"$tmp\"",
+                )
+                _atomic_write_text(xrd_p, xn, 0o755)
+                log("Made prep_xrd.sh XR_FIRST_BOOT_CONFIG idempotent.", "APPLIED")
+                ok_count += 1
+
+    nic_p = "/opt/unetlab/scripts/nicorder.sh"
+    if os.path.isfile(nic_p):
+        ns = open(nic_p, "r", encoding="utf-8", errors="replace").read()
+        if "LIVE_ID_NET_NAME_MAC=$(cat /sys/class/net/${!ID_NET_NAME_MAC}/address" in ns and 'if [ -z "${ID_NET_NAME_MAC:-}" ]' not in ns:
+            if check_mode or dry_run:
+                if check_mode:
+                    log("nicorder.sh lacks empty ID_NET_NAME_MAC guard (--check failed).", "WARN")
+                    fail_count += 1
+                else:
+                    log("Would guard nicorder.sh indirect expansion (Dry Run).", "APPLIED")
+                    ok_count += 1
+            else:
+                if not os.path.exists(nic_p + ".orig"):
+                    shutil.copy2(nic_p, nic_p + ".orig")
+                nn = ns.replace(
+                    "LIVE_ID_NET_NAME_MAC=$(cat /sys/class/net/${!ID_NET_NAME_MAC}/address | sed -e 's/://g' -e 's/^/enx/')",
+                    '[ -n "${ID_NET_NAME_MAC:-}" ] && [ -n "${!ID_NET_NAME_MAC:-}" ] && [ -r "/sys/class/net/${!ID_NET_NAME_MAC}/address" ] || exit 0\n'
+                    "LIVE_ID_NET_NAME_MAC=$(sed -e 's/://g' -e 's/^/enx/' \"/sys/class/net/${!ID_NET_NAME_MAC}/address\")",
+                ).replace(
+                    "if [ $LIVE_ID_NET_NAME_MAC = $ID_NET_NAME_MAC ] ; then exit 0 ; fi",
+                    'if [ "$LIVE_ID_NET_NAME_MAC" = "$ID_NET_NAME_MAC" ] ; then exit 0 ; fi',
+                )
+                _atomic_write_text(nic_p, nn, 0o755)
+                log("Guarded nicorder.sh indirect variable expansion.", "APPLIED")
+                ok_count += 1
+
+    pht_p = "/opt/unetlab/scripts/pnet-host-tuning"
+    if os.path.isfile(pht_p):
+        ps = open(pht_p, "r", encoding="utf-8", errors="replace").read()
+        old_find = "-name '*.tar.gz' -o -name '*.tar' -o -name '*.tgz'"
+        new_find = "-name '*.tar.gz' -o -name '*.tar' -o -name '*.tgz' -o -name '*.tar.xz'"
+        if old_find in ps and "*.tar.xz" not in ps:
+            if check_mode or dry_run:
+                if check_mode:
+                    log("pnet-host-tuning docker_load() omits *.tar.xz (--check failed).", "WARN")
+                    fail_count += 1
+                else:
+                    log("Would add *.tar.xz to pnet-host-tuning docker_load() (Dry Run).", "APPLIED")
+                    ok_count += 1
+            else:
+                if not os.path.exists(pht_p + ".orig"):
+                    shutil.copy2(pht_p, pht_p + ".orig")
+                _atomic_write_text(pht_p, ps.replace(old_find, new_find, 1), 0o755)
+                log("Added *.tar.xz support to pnet-host-tuning docker_load().", "APPLIED")
+                ok_count += 1
+
+    # 15h. Systemd drop-ins for pnetlab-netcfg-firstboot.service & pnet-token-janitor.service
+    for unit_name, drop_name, desired in (
+        ("pnetlab-netcfg-firstboot.service", "99-after-pnetlab-ovfstartup.conf",
+         "[Unit]\nAfter=pnetlab-ovfstartup.service network.target\n"),
+        ("pnet-token-janitor.service", "99-no-skip-http-tokens.conf",
+         "[Unit]\nConditionPathExists=\n"),
+    ):
+        if not os.path.isfile(f"/lib/systemd/system/{unit_name}"):
+            continue
+        dp_dir = f"/etc/systemd/system/{unit_name}.d"
+        dp_file = os.path.join(dp_dir, drop_name)
+        cur_d = open(dp_file, "r", encoding="utf-8", errors="ignore").read() if os.path.isfile(dp_file) else None
+        if cur_d != desired:
+            if check_mode:
+                log(f"Systemd drop-in missing/stale: {dp_file} (--check failed).", "WARN")
+                fail_count += 1
+            elif dry_run:
+                log(f"Would write systemd drop-in {dp_file} (Dry Run).", "APPLIED")
+                ok_count += 1
+            else:
+                os.makedirs(dp_dir, exist_ok=True)
+                _atomic_write_text(dp_file, desired, 0o644)
+                subprocess.run(["systemctl", "daemon-reload"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                log(f"Installed systemd drop-in {dp_file}.", "APPLIED")
+                ok_count += 1
+
     return fail_count == 0, ok_count, fail_count
 
 
@@ -1389,16 +1762,37 @@ def rollback(host_only=False):
     if os.path.isdir("/opt/unetlab"):
         host_origs = [
             "/opt/ovf/ovfstartup.sh",
+            "/etc/logrotate.d/unetlab",
             "/opt/unetlab/scripts/pnet-satellite-join",
             "/opt/unetlab/scripts/fix_iol_nvram.sh",
             "/opt/unetlab/scripts/recover_iol_nvram.sh",
+            "/opt/unetlab/scripts/nicorder.sh",
+            "/opt/unetlab/scripts/pnet-host-tuning",
             "/opt/unetlab/config_scripts/prep_cat9kv.sh",
             "/opt/unetlab/config_scripts/init_cat9kv.sh",
             "/opt/unetlab/config_scripts/prep_cat9kvuadp.sh",
             "/opt/unetlab/config_scripts/init_cat9kvuadp.sh",
             "/opt/unetlab/config_scripts/prep_cat9kvq200.sh",
             "/opt/unetlab/config_scripts/init_cat9kvq200.sh",
+            "/opt/unetlab/config_scripts/prep_isrv.sh",
+            "/opt/unetlab/config_scripts/init_ceos.sh",
+            "/opt/unetlab/config_scripts/prep_c8000vcm.sh",
+            "/opt/unetlab/config_scripts/prep_junosvex.sh",
+            "/opt/unetlab/config_scripts/prep_xrd.sh",
         ]
+        for drop_p in (
+            "/etc/systemd/system/pnetlab-netcfg-firstboot.service.d/99-after-pnetlab-ovfstartup.conf",
+            "/etc/systemd/system/pnet-token-janitor.service.d/99-no-skip-http-tokens.conf",
+        ):
+            if os.path.isfile(drop_p):
+                os.remove(drop_p)
+                try:
+                    os.rmdir(os.path.dirname(drop_p))
+                except OSError:
+                    pass
+                log(f"Removed systemd drop-in: {drop_p}", "INFO")
+                count += 1
+        subprocess.run(["systemctl", "daemon-reload"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
         for hp in host_origs:
             orig_hp = hp + ".orig"
             if os.path.isfile(orig_hp):

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -207,6 +208,10 @@ func EnsureTemplateForImage(repo, tier string) error {
 		{"intel", filepath.Join(common.TemplatesIntel, stem+".yml")},
 		{"amd", filepath.Join(common.TemplatesAmd, stem+".yml")},
 	} {
+		// Refuse overwriting stock PNETLab templates on basename collision (e.g. myorg/linux:v1).
+		if cur, rerr := os.ReadFile(dir.path); rerr == nil && !strings.Contains(string(cur), "# eve-pnet custom template") {
+			return fmt.Errorf("refusing to overwrite existing non-custom template %s", dir.path)
+		}
 		if err := common.AtomicWriteFile(dir.path, []byte(yml.String()), 0o644); err != nil {
 			continue
 		}
@@ -277,10 +282,14 @@ func (c *Client) StreamExport(ctx context.Context, imageRef string, useZstd bool
 func (c *Client) StreamImport(ctx context.Context, useZstd bool, src io.Reader) error {
 	var loadBody io.Reader = src
 	var waitFn func() error
+	var zcancel context.CancelFunc
+	var pr *io.PipeReader
 
 	if useZstd {
-		zctx, zcancel := context.WithCancel(ctx)
-		pr, pw := io.Pipe()
+		var zctx context.Context
+		zctx, zcancel = context.WithCancel(ctx)
+		var pw *io.PipeWriter
+		pr, pw = io.Pipe()
 		zcmd := exec.CommandContext(zctx, "zstd", "-d", "-q", "-c")
 		zcmd.Stdin = src
 		zcmd.Stdout = pw
@@ -311,17 +320,33 @@ func (c *Client) StreamImport(ctx context.Context, useZstd bool, src io.Reader) 
 	req.Header.Set("Content-Type", "application/x-tar")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
+		if zcancel != nil {
+			zcancel()
+		}
+		if pr != nil {
+			_ = pr.Close()
+		}
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		// Unblock zstd immediately if Docker rejected the request without draining loadBody.
+		if zcancel != nil {
+			zcancel()
+		}
+		if pr != nil {
+			_ = pr.Close()
+		}
+		if waitFn != nil {
+			_ = waitFn()
+		}
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("docker load failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(b)))
+	}
 	if waitFn != nil {
 		if zerr := waitFn(); zerr != nil {
 			return fmt.Errorf("zstd decompression failed: %w", zerr)
 		}
-	}
-	if resp.StatusCode >= 300 {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("docker load failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(b)))
 	}
 	return nil
 }

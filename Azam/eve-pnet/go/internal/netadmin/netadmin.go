@@ -293,35 +293,40 @@ func ReconcileNat(ctx context.Context, statePath string) error {
 	if st.Subnets.Nat0CIDR != "" {
 		origUdhcp, _ := os.ReadFile(UdhcpdConfPath)
 		rendered, gwCIDR, maskedNet, err := RenderUdhcpdConf(string(origUdhcp), st.Subnets.Nat0CIDR, st.Subnets.Nat0DNS)
-		if err == nil {
-			if st.Subnets.Nat0CIDR != "10.0.137.0/24" || string(origUdhcp) != rendered {
-				_ = common.AtomicWriteFile(UdhcpdConfPath, []byte(rendered), 0o644)
-				_ = exec.CommandContext(ctx, "systemctl", "try-restart", "udhcpd.service").Run()
+		if err != nil {
+			return err
+		}
+		if st.Subnets.Nat0CIDR != "10.0.137.0/24" || string(origUdhcp) != rendered {
+			if werr := common.AtomicWriteFile(UdhcpdConfPath, []byte(rendered), 0o644); werr != nil {
+				return werr
 			}
-			curOut, _ := exec.CommandContext(ctx, "ip", "-4", "-o", "addr", "show", "dev", "nat0").Output()
-			hasTarget := false
-			var staleCIDRs []string
-			for _, f := range strings.Fields(string(curOut)) {
-				if strings.Contains(f, "/") {
-					if f == gwCIDR {
-						hasTarget = true
-					} else if strings.Contains(f, ".") {
-						staleCIDRs = append(staleCIDRs, f)
-					}
+			_ = exec.CommandContext(ctx, "systemctl", "try-restart", "udhcpd.service").Run()
+		}
+		curOut, _ := exec.CommandContext(ctx, "ip", "-4", "-o", "addr", "show", "dev", "nat0").Output()
+		hasTarget := false
+		var staleCIDRs []string
+		for _, f := range strings.Fields(string(curOut)) {
+			if strings.Contains(f, "/") {
+				if f == gwCIDR {
+					hasTarget = true
+				} else if strings.Contains(f, ".") {
+					staleCIDRs = append(staleCIDRs, f)
 				}
 			}
-			if !hasTarget || len(staleCIDRs) > 0 {
-				_ = exec.CommandContext(ctx, "ip", "addr", "replace", gwCIDR, "dev", "nat0").Run()
-				for _, old := range staleCIDRs {
-					_ = exec.CommandContext(ctx, "ip", "addr", "del", old, "dev", "nat0").Run()
-				}
+		}
+		if !hasTarget || len(staleCIDRs) > 0 {
+			if out, ierr := exec.CommandContext(ctx, "ip", "addr", "replace", gwCIDR, "dev", "nat0").CombinedOutput(); ierr != nil {
+				return fmt.Errorf("ip addr replace %s on nat0: %w (%s)", gwCIDR, ierr, strings.TrimSpace(string(out)))
 			}
-			if st.Subnets.Nat0CIDR != "10.0.137.0/24" {
-				_ = exec.CommandContext(ctx, "sh", "-c",
-					fmt.Sprintf("iptables -t nat -C POSTROUTING -s %s -o pnet0 -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -s %s -o pnet0 -j MASQUERADE", maskedNet, maskedNet)).Run()
-				_ = exec.CommandContext(ctx, "sh", "-c",
-					fmt.Sprintf("if iptables -L PNETLAB-FWD -n >/dev/null 2>&1; then iptables -C PNETLAB-FWD -s %s -o pnet0 -j ACCEPT 2>/dev/null || iptables -A PNETLAB-FWD -s %s -o pnet0 -j ACCEPT; iptables -C PNETLAB-FWD -d %s -i pnet0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || iptables -A PNETLAB-FWD -d %s -i pnet0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT; fi", maskedNet, maskedNet, maskedNet, maskedNet)).Run()
+			for _, old := range staleCIDRs {
+				_ = exec.CommandContext(ctx, "ip", "addr", "del", old, "dev", "nat0").Run()
 			}
+		}
+		if st.Subnets.Nat0CIDR != "10.0.137.0/24" {
+			_ = exec.CommandContext(ctx, "sh", "-c",
+				fmt.Sprintf("iptables -t nat -C POSTROUTING -s %s -o pnet0 -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -s %s -o pnet0 -j MASQUERADE", maskedNet, maskedNet)).Run()
+			_ = exec.CommandContext(ctx, "sh", "-c",
+				fmt.Sprintf("if iptables -L PNETLAB-FWD -n >/dev/null 2>&1; then iptables -C PNETLAB-FWD -s %s -o pnet0 -j ACCEPT 2>/dev/null || iptables -A PNETLAB-FWD -s %s -o pnet0 -j ACCEPT; iptables -C PNETLAB-FWD -d %s -i pnet0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || iptables -A PNETLAB-FWD -d %s -i pnet0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT; fi", maskedNet, maskedNet, maskedNet, maskedNet)).Run()
 		}
 	}
 	_ = time.Now()

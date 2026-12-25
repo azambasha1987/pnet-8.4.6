@@ -169,8 +169,13 @@ func WriteErr(w http.ResponseWriter, code int, msg string) {
 }
 
 // DecodeJSONBody decodes bounded JSON requests with unknown fields tolerance.
-func DecodeJSONBody(r *http.Request, dst any) error {
-	limited := http.MaxBytesReader(nil, r.Body, MaxJSONBody)
+func DecodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
+	return DecodeJSONBodyLimit(w, r, MaxJSONBody, dst)
+}
+
+// DecodeJSONBodyLimit decodes JSON with an explicit byte limit attached to w.
+func DecodeJSONBodyLimit(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any) error {
+	limited := http.MaxBytesReader(w, r.Body, maxBytes)
 	dec := json.NewDecoder(limited)
 	return dec.Decode(dst)
 }

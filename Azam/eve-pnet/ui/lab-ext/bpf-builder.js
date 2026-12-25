@@ -126,13 +126,17 @@ export async function openBPFFiltersModal(opts = {}) {
       stopBtn.className = 'ep-btn ep-btn-danger';
       stopBtn.textContent = 'Stop';
       stopBtn.onclick = async () => {
-        await apiJSON('/api/ext/bpf/stop', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: f.id }),
-        });
-        prevSamples.delete(f.id);
-        await poll();
+        try {
+          await apiJSON('/api/ext/bpf/stop', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: f.id }),
+          });
+          prevSamples.delete(f.id);
+          await poll();
+        } catch (e) {
+          subLine.textContent = 'Stop error: ' + (e.message || e);
+        }
       };
 
       row.append(swatch, info, stopBtn);

@@ -7,7 +7,15 @@ let highlightObserver = null;
 let highlightRAF = 0;
 
 function applyCustomHighlights() {
-  if (!activeTriggers.length) return;
+  if (!activeTriggers.length) {
+    document.querySelectorAll('.xterm-rows > div').forEach((row) => {
+      if (row.style.borderLeft) {
+        row.style.backgroundColor = '';
+        row.style.borderLeft = '';
+      }
+    });
+    return;
+  }
   const compiled = [];
   for (const t of activeTriggers) {
     if (!t || !t.pattern) continue;
@@ -278,6 +286,7 @@ function openBroadcastDrawer() {
     </div>
   `;
   let bcArmed = false;
+  let bcTimer = null;
   const sendBtn = body.querySelector('#ep-bc-send');
   sendBtn.onclick = () => {
     const raw = body.querySelector('#ep-bc-txt').value;
@@ -291,9 +300,12 @@ function openBroadcastDrawer() {
       bcArmed = true;
       sendBtn.textContent = `Confirm Send to ${checkedIdxs.length} Panes?`;
       sendBtn.classList.add('ep-btn-warn');
-      setTimeout(() => { bcArmed = false; sendBtn.textContent = 'Send to Checked Panes'; sendBtn.classList.remove('ep-btn-warn'); }, 3500);
+      clearTimeout(bcTimer);
+      bcTimer = setTimeout(() => { bcArmed = false; sendBtn.textContent = 'Send to Checked Panes'; sendBtn.classList.remove('ep-btn-warn'); }, 3500);
       return;
     }
+    clearTimeout(bcTimer);
+    bcTimer = null;
     bcArmed = false;
     sendBtn.textContent = 'Send to Checked Panes';
     sendBtn.classList.remove('ep-btn-warn');
@@ -301,7 +313,7 @@ function openBroadcastDrawer() {
     let sent = 0;
     for (const idx of checkedIdxs) {
       const ta = inputs[idx];
-      if (!ta) continue;
+      if (!ta || !ta.isConnected) continue;
       try {
         ta.focus();
         let dispatchedPaste = false;
@@ -395,12 +407,15 @@ async function openTriggersDrawer() {
       del.textContent = '×';
       del.title = 'Delete trigger';
       del.onclick = async () => {
+        const [removed] = items.splice(idx, 1);
         try {
-          items.splice(idx, 1);
           await persist();
           msgEl.textContent = 'Removed trigger.';
           render();
-        } catch (e) { msgEl.textContent = 'Error: ' + e.message; }
+        } catch (e) {
+          items.splice(idx, 0, removed);
+          msgEl.textContent = 'Error: ' + e.message;
+        }
       };
       row.append(sw, code, del);
       listEl.appendChild(row);
@@ -451,11 +466,14 @@ function openVNCControlsDrawer() {
         } else {
           c.style.width = '';
           c.style.height = '';
+          c.style.objectFit = '';
         }
       });
     };
   });
+  let vncTyping = false;
   body.querySelector('#ep-vnc-type').onclick = async () => {
+    if (vncTyping) return;
     const txt = body.querySelector('#ep-vnc-txt').value;
     const target = Array.from(document.querySelectorAll('.ctab-pane canvas, .ctab-pane[tabindex="0"]'))
       .find((el) => el.offsetParent !== null);
@@ -463,13 +481,21 @@ function openVNCControlsDrawer() {
       body.querySelector('#ep-vnc-msg').textContent = 'No active VNC/RDP pane found.';
       return;
     }
-    target.focus();
-    for (const ch of txt) {
-      const key = ch === '\n' ? 'Enter' : ch;
-      target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
-      target.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }));
-      await new Promise((r) => setTimeout(r, 8));
+    vncTyping = true;
+    const typeBtn = body.querySelector('#ep-vnc-type');
+    typeBtn.disabled = true;
+    try {
+      target.focus();
+      for (const ch of txt) {
+        const key = ch === '\n' ? 'Enter' : ch;
+        target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+        target.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }));
+        await new Promise((r) => setTimeout(r, 8));
+      }
+      body.querySelector('#ep-vnc-msg').textContent = `Typed ${txt.length} keystrokes cleanly.`;
+    } finally {
+      vncTyping = false;
+      typeBtn.disabled = false;
     }
-    body.querySelector('#ep-vnc-msg').textContent = `Typed ${txt.length} keystrokes cleanly.`;
   };
 }

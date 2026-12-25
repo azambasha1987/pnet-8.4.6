@@ -157,6 +157,33 @@ def patch_validation_transport(root="/", dry_run=False, check_mode=False):
 
     src = open(vpath, "r", encoding="utf-8", errors="replace").read()
     if VAL_MARKER in src:
+        # Upgrade hosts patched by Round 3 (single 9188 cap for IPv6) to 9168 IPv6 / 9188 IPv4.
+        old_v3_ping = (
+            '    if len(words) in (6, 7) and words[0] == "ping":\n'
+            '        return (ip(words[1]) and words[2] == "-c" and number(words[3], 1, 5)\n'
+            '                and words[4] == "-s" and number(words[5], 0, 9188)\n'
+            '                and (len(words) == 6 or words[6] == "-D"))'
+        )
+        new_v4_ping = (
+            '    if len(words) in (6, 7) and words[0] == "ping":\n'
+            '        if not ip(words[1]):\n'
+            '            return False\n'
+            '        max_payload = 9168 if ipaddress.ip_address(words[1]).version == 6 else 9188\n'
+            '        return (words[2] == "-c" and number(words[3], 1, 5)\n'
+            '                and words[4] == "-s" and number(words[5], 0, max_payload)\n'
+            '                and (len(words) == 6 or words[6] == "-D"))'
+        )
+        if old_v3_ping in src:
+            if check_mode:
+                log("pnet_validation_transport.py allows ICMPv6 >9168 bytes (--check failed).", "WARN")
+                return False
+            if dry_run:
+                log("Would tighten ICMPv6 ping max payload from 9188 to 9168.", "INFO")
+                return True
+            _backup(vpath)
+            _atomic_write_text(vpath, src.replace(old_v3_ping, new_v4_ping, 1), mode=0o755, www_chown=False)
+            log("Upgraded pnet_validation_transport.py ICMPv6 max payload to 9168 bytes.", "APPLIED")
+            return True
         log("pnet_validation_transport.py already supports dual-stack IPv4/IPv6 & Jumbo MTU.", "FIXED")
         return True
 
@@ -189,8 +216,11 @@ def patch_validation_transport(root="/", dry_run=False, check_mode=False):
     if words == ["show", "ip"]:
         return True
     if len(words) in (6, 7) and words[0] == "ping":
-        return (ip(words[1]) and words[2] == "-c" and number(words[3], 1, 5)
-                and words[4] == "-s" and number(words[5], 0, 9188)
+        if not ip(words[1]):
+            return False
+        max_payload = 9168 if ipaddress.ip_address(words[1]).version == 6 else 9188
+        return (words[2] == "-c" and number(words[3], 1, 5)
+                and words[4] == "-s" and number(words[5], 0, max_payload)
                 and (len(words) == 6 or words[6] == "-D"))'''
 
     if old_block not in src:
@@ -252,6 +282,7 @@ def patch_captures_ui(root="/", dry_run=False, check_mode=False):
       }
       if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
       dlBtn.textContent = 'Starting...';
+      var wantKey = activeKey;
       var attempts = 0;
       retryTimer = setInterval(function () {
         attempts++;
@@ -260,9 +291,7 @@ def patch_captures_ui(root="/", dry_run=False, check_mode=False):
           if (/Starting/i.test(dlBtn.textContent || '')) dlBtn.textContent = 'Download PCAP';
           return;
         }
-        var t2 = tabsEl.querySelector('.cap-tab.active');
-        var k2 = null;
-        caps.forEach(function (cc, kk) { if (cc.tab === t2) k2 = kk; });
+        var k2 = wantKey;
         var c2 = k2 ? caps.get(k2) : null;
         var p2 = c2 ? panes.get(c2.url) : null;
         var ifr2 = p2 && p2.pane ? p2.pane.querySelector('iframe') : null;
@@ -315,13 +344,20 @@ def patch_captures_ui(root="/", dry_run=False, check_mode=False):
   ctrlWrap.append(countEl, dlBtn, stopAllBtn);
   tabsEl.appendChild(ctrlWrap);
 
+  var _syncBusy = false;
   function syncCtrl() {{
-    var n = caps.size;
-    var txt = n + ' active';
-    if (countEl.textContent !== txt) countEl.textContent = txt;
-    dlBtn.style.display = n ? '' : 'none';
-    stopAllBtn.style.display = n ? '' : 'none';
-    if (tabsEl.lastElementChild !== ctrlWrap) tabsEl.appendChild(ctrlWrap);
+    if (_syncBusy) return;
+    _syncBusy = true;
+    try {{
+      var n = caps.size;
+      var txt = n + ' active';
+      if (countEl.textContent !== txt) countEl.textContent = txt;
+      dlBtn.style.display = n ? '' : 'none';
+      stopAllBtn.style.display = n ? '' : 'none';
+      if (tabsEl.lastElementChild !== ctrlWrap && tabsEl.children.length > 0) tabsEl.appendChild(ctrlWrap);
+    }} finally {{
+      _syncBusy = false;
+    }}
   }}
   new MutationObserver(syncCtrl).observe(tabsEl, {{ childList: true }});
   syncCtrl();

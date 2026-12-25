@@ -135,6 +135,8 @@ def _augment_cpu_val(cpu_val, is_x86, is_tcg, is_windows):
     """Append +invtsc (non-Windows) or Hyper-V enlightenments (Windows) to KVM CPU specs."""
     if not is_x86 or is_tcg:
         return cpu_val
+    # Fix missing '+' prefix on pclmulqdq in stock vsrx30/vsrxng templates (Bug 44)
+    cpu_val = re.sub(r"(?<=,)pclmulqdq(?=,|$)", "+pclmulqdq", cpu_val)
     cpu_lc = cpu_val.lower()
     if "help" in cpu_lc:
         return cpu_val
@@ -189,12 +191,20 @@ def _rewrite_qemu_options(opts, tmpl_base, is_x86, full_text, is_graphical_keep=
         if tok_lc == "-no-hpet":
             i += 1
             continue
+        if tok_lc == "--machine":
+            tok = "-machine"
+            tok_lc = "-machine"
+        elif tok_lc.startswith("--machine="):
+            tok = "-" + tok[2:]
+            tok_lc = tok.lower()
         if tok_lc == "-machine" or tok == "-M":
             if i + 1 < len(tokens):
                 mval = tokens[i + 1]
                 if tmpl_lc in _HEADLESS_MIGRATE_TEMPLATES or tmpl_lc == "asav":
                     mval = re.sub(r"(^|,|type=)pc-q35-[0-4]\.[0-9]+(?:\.[0-9]+)?(,|$)", r"\1q35\2", mval)
                     mval = re.sub(r"(^|,|type=)pc(?:-i440fx)?-[0-4]\.[0-9]+(?:\.[0-9]+)?(,|$)", r"\1pc\2", mval)
+                if tmpl_lc == "cips" and "accel=" not in mval.lower() and not any(t.lower() == "-enable-kvm" for t in tokens):
+                    mval = f"{mval},accel=kvm"
                 mval = re.sub(r"(^|,)svm=(?:on|off)(,|$)", r"\1\2", mval, flags=re.IGNORECASE)
                 mval = re.sub(r",,+", ",", mval).strip(",")
                 if mval:
@@ -324,6 +334,17 @@ def optimize_template_file(file_path):
         is_graphical = bool(re.search(r"^\s*console:\s*[\"']?(vnc|spice|rdp)[\"']?\s*(?:#.*)?$", content, re.IGNORECASE | re.MULTILINE))
         # Upstream ise/fmc7/ftd7 ship with console: vnc despite serial console support; migrate them to headless telnet.
         # Keep winserver/silverorch/versadir graphical (vnc) while tuning their default RAM, CPU flags, and QEMU version cleanly.
+        if not is_serial_or_telnet and t_lc == "osx" and "--machine" in content:
+            osx_new = re.sub(r"(?m)(^qemu_options:[ \t]*)--machine(?=[ =])", r"\1-machine", content, count=1).replace("\r\n", "\n")
+            if osx_new != content.replace("\r\n", "\n"):
+                tmp_path = f"{file_path}.tmp.{os.getpid()}"
+                with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(osx_new)
+                os.chmod(tmp_path, 0o644)
+                os.replace(tmp_path, file_path)
+                _fix_perms(file_path)
+                return True
+            return False
         if (is_graphical or not is_serial_or_telnet) and t_lc not in (_HEADLESS_MIGRATE_TEMPLATES | _GRAPHICAL_TUNE_TEMPLATES):
             return False
 
@@ -527,6 +548,9 @@ def optimize_device_templates(template_root=TEMPLATE_ROOT):
             updated = raw
             for field_name, old_vals_set, new_val in edits:
                 updated = _replace_device_field_value(updated, field_name, old_vals_set, new_val)
+            if fname == "vios.yml":
+                # Fix stock trailing comma `width: 6,` (parsed as string '6,' instead of int 6)
+                updated = re.sub(r"(?m)^([ \t]*width:[ \t]*)6,([ \t]*)$", r"\g<1>6\2", updated)
             updated = updated.replace("\r\n", "\n")
             if updated == raw.replace("\r\n", "\n"):
                 continue

@@ -813,7 +813,7 @@ def test_opt17_boot_coredump_apport_ovfstartup():
 
 
 def test_opt18_vios_noshut_and_config_scripts():
-    """Test 16: Verify IOSv no-shutdown normalization across createdosdisk, config_scripts, and selfheal."""
+    """Test 18a: Verify IOSv no-shutdown normalization across createdosdisk, config_scripts, and selfheal."""
     stage = "/usr/local/lib/pnet-azam-patches"
     expected_pairs = [
         (f"{stage}/scripts/vios_config_normalizer.py", "/usr/local/bin/pnet-vios-config-normalize.py"),
@@ -842,8 +842,8 @@ def test_opt18_vios_noshut_and_config_scripts():
 
     with open("/opt/unetlab/config_scripts/config_asav.py", "r", encoding="utf-8", errors="ignore") as f:
         ca = f.read()
-    if "Repeat Password:" not in ca or "def config_put(handler, cfg_text=None):" not in ca:
-        return False, "config_asav.py missing ASAv 9.24 Repeat Password or config_put console push guard"
+    if "Repeat Password:" not in ca or "def config_put(handler):" not in ca:
+        return False, "config_asav.py missing ASAv 9.24 Repeat Password or config_put Day-0 ISO handler"
 
     with open("/usr/local/sbin/pnet-azam-selfheal", "r", encoding="utf-8", errors="ignore") as f:
         sh = f.read()
@@ -943,7 +943,7 @@ def test_opt18_vios_noshut_and_config_scripts():
 
 
 def test_opt18_cluster_ui_and_sat_orphan_cleanup():
-    """Test 17: Verify 8.4.x clusters island and satellite orphan cleanup."""
+    """Test 18b: Verify 8.4.x clusters island and satellite orphan cleanup."""
     role = _get_host_role()
 
     islands = glob.glob("/opt/unetlab/html/themes/*/islands/js/clusters.*.js")
@@ -1932,13 +1932,13 @@ def test_opt30_splunk_pnet_readiness():
 
 
 def test_opt31_sanitizer_v12_cert_polish():
-    """Test 30: Verify sanitizer v12 (Cat9Kv/ISE cpu+cpulimit, IOL ram 512, Windows qxl/virtio)."""
+    """Test 30: Verify sanitizer v14 (Cat9Kv/ISE cpu+cpulimit, IOL ram 512, Windows qxl/virtio)."""
     san_path = "/usr/local/bin/pnet-sanitize-labs.py"
-    spec = importlib.util.spec_from_file_location("pnet_san_v12", san_path)
+    spec = importlib.util.spec_from_file_location("pnet_san_v14", san_path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    if getattr(mod, "SANITIZER_VERSION", 0) < 12:
-        return False, f"SANITIZER_VERSION is {getattr(mod, 'SANITIZER_VERSION', None)}, expected >= 12"
+    if getattr(mod, "SANITIZER_VERSION", 0) < 14:
+        return False, f"SANITIZER_VERSION is {getattr(mod, 'SANITIZER_VERSION', None)}, expected >= 14"
 
     with tempfile.TemporaryDirectory() as sdir:
         unl_p = os.path.join(sdir, "cert_polish.unl")

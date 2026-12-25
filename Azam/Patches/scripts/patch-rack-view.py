@@ -132,8 +132,11 @@ def patch_rack_chunk(root="/", dry_run=False, check_mode=False):
                 count=1,
             )
             if ntab == 0:
-                log(f"{os.path.basename(cpath)}: Open-in-tab snippet did not match; marking V2 checked.", "INFO")
-            new_src = CHUNK_V2_MARKER + "\n" + new_src
+                log(f"{os.path.basename(cpath)}: Open-in-tab snippet did not match; skipping V2 marker.", "WARN")
+                all_ok = False
+                continue
+            else:
+                new_src = CHUNK_V2_MARKER + "\n" + new_src
 
         _backup(cpath)
         _atomic_write_text(cpath, new_src)
@@ -244,6 +247,33 @@ def patch_frontend_enhancements(root="/", dry_run=False, check_mode=False):
                     rf'\1?v={cver}',
                     new_html,
                 )
+                # Rack View chunk is dynamically imported from lab-shell.*.js (not index.html)
+                ls_files = sorted(
+                    p for p in glob.glob(os.path.join(tdir, "islands", "js", "lab-shell.*.js"))
+                    if os.path.isfile(p) and not p.endswith((".orig", ".tmp", ".bak"))
+                )
+                for ls_p in ls_files:
+                    ls_txt = open(ls_p, "r", encoding="utf-8", errors="replace").read()
+                    ls_new = re.sub(
+                        rf'(\./{re.escape(cfile)})(?:\?v=[^"\'\s<>)]+)?',
+                        rf'\1?v={cver}',
+                        ls_txt,
+                    )
+                    if ls_new != ls_txt:
+                        if check_mode:
+                            log(f"{os.path.basename(ls_p)}: missing Rack View chunk ?v={cver} cache-buster (--check failed).", "WARN")
+                            all_ok = False
+                            continue
+                        if not dry_run:
+                            _backup(ls_p)
+                            _atomic_write_text(ls_p, ls_new)
+                        ls_name = os.path.basename(ls_p)
+                        ls_ver = _file_ver(ls_p)
+                        new_html = re.sub(
+                            rf'({re.escape(ls_name)})(?:\?v=[^"\'\s<>]+)?',
+                            rf'\1?v={ls_ver}',
+                            new_html,
+                        )
 
             tag = f'<script src="/themes/{theme}/js/pnetlab-rack-view-enhancements.js?v={enh_ver}"></script>'
             if "pnetlab-rack-view-enhancements.js" in new_html:

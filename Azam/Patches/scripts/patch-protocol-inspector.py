@@ -350,8 +350,9 @@ def patch_prototracer_and_decode(root="/", dry_run=False, check_mode=False):
                 's.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 262144)',
                 'self.sel = selectors.DefaultSelector()',
                 'pkt, addr = self.sock.recvfrom(SNAPLEN)',
+                '            try:\n                evs = self.decode(pkt, len(pkt), dir_ab, now)',
             ]
-            if any(a not in ttxt for a in anchors_t):
+            if any(ttxt.count(a) != 1 for a in anchors_t):
                 log("pnetlab-prototracer.py anchor mismatch; skipping cleanly.", "WARN")
                 if check_mode:
                     all_ok = False
@@ -375,9 +376,6 @@ def patch_prototracer_and_decode(root="/", dry_run=False, check_mode=False):
                     '        self.sel = selectors.DefaultSelector()',
                     '        self.sel = selectors.DefaultSelector()\n        self._rxbuf = bytearray(SNAPLEN)',
                     1,
-                )
-                old_recv = (
-                    '                pkt, addr = self.sock.recvfrom(SNAPLEN)\n'
                 )
                 # Walk drain cleanly using recvmsg_into preserving self._rxbuf
                 nt = nt.replace(
@@ -620,6 +618,21 @@ def patch_prototracer_and_decode(root="/", dry_run=False, check_mode=False):
                 nd = nd.replace(old_ospf_head, new_ospf_head, 1)
 
                 # Attach optional VLAN field onto OSPFv3 Hello/DBD difference guard
+                extra_anchors = [
+                    'if otype == 1 and len(pkt) >= b + 20:                 # Hello',
+                    '        elif otype == 2 and len(pkt) >= b + 8:                # DBD\n            flags = pkt[b + 3]',
+                    '        def ev(proto, kind, label, detail, severity="info", fields=None):\n'
+                    '            events.append({"ts": ts, "dir": d, "proto": proto, "kind": kind,\n'
+                    '                           "label": label, "detail": detail,\n'
+                    '                           "severity": severity, "fields": fields or {}})',
+                    '    fn = _STATELESS.get(proto)\n'
+                    '    if fn is None:\n'
+                    '        raise ValueError("unknown proto %s" % proto)\n'
+                    '    return fn',
+                ]
+                if any(nd.count(a) != 1 for a in extra_anchors):
+                    log("pnet_protodecode.py OSPFv3/VLAN wrapper anchor mismatch; skipping write cleanly.", "WARN")
+                    return False
                 nd = nd.replace(
                     'if otype == 1 and len(pkt) >= b + 20:                 # Hello',
                     'if otype == 1 and ver == 3 and len(pkt) >= b + 20:\n'
@@ -692,6 +705,13 @@ def rollback(root="/", dry_run=False):
     for pat in patterns:
         for bak in sorted(glob.glob(pat)):
             tgt = bak[:-5]
+            # Never clobber Rack View's chunk.*.js.orig during Protocol Inspector rollback
+            if "chunk." in os.path.basename(bak) and os.path.isfile(tgt):
+                try:
+                    if CHUNK_ECMP_MARKER not in open(tgt, "r", encoding="utf-8", errors="ignore").read():
+                        continue
+                except OSError:
+                    continue
             if dry_run:
                 log(f"[DRY-RUN] Would restore {bak} -> {tgt}", "INFO")
                 restored += 1

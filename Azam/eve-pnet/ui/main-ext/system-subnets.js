@@ -69,12 +69,16 @@ async function openSubnetsModal() {
       out.textContent = 'Enter a nat0 CIDR to scan.';
       return;
     }
-    const r = await apiJSON('/api/ext/subnets/check', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cidr: payload.nat0_cidr, ignore: 'nat0' }),
-    });
-    out.textContent = JSON.stringify(r.data, null, 2);
+    try {
+      const r = await apiJSON('/api/ext/subnets/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cidr: payload.nat0_cidr, ignore: 'nat0' }),
+      });
+      out.textContent = JSON.stringify(r.data, null, 2);
+    } catch (e) {
+      out.textContent = 'Scan error: ' + e.message;
+    }
   };
 
   let revertTimer = null;
@@ -110,9 +114,13 @@ async function openSubnetsModal() {
   };
 
   card.querySelector('#ep-sub-confirm').onclick = async () => {
-    clearInterval(revertTimer);
-    await apiJSON('/api/ext/subnets/confirm', { method: 'POST', body: '{}' });
-    out.textContent = 'Confirmed! 60s dead-man revert timer cancelled.';
-    card.querySelector('#ep-sub-confirm').style.display = 'none';
+    try {
+      await apiJSON('/api/ext/subnets/confirm', { method: 'POST', body: '{}' });
+      clearInterval(revertTimer);
+      out.textContent = 'Confirmed! 60s dead-man revert timer cancelled.';
+      card.querySelector('#ep-sub-confirm').style.display = 'none';
+    } catch (e) {
+      out.textContent = 'Confirm error (timer still running): ' + e.message;
+    }
   };
 }

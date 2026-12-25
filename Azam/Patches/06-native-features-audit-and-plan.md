@@ -51,9 +51,9 @@
      - **RoCE Lab (`pnq-roce`):** Endpoint inventory search filter + **`Copy Evidence`**.
      - Exposes `window.__pnqNativePanels` for automated Chrome CDP + Firefox Marionette E2E tests.
 3. **`Azam/Patches/scripts/patch-native-panels.py`** (supports `--dry-run`, `--check`, `--rollback`, `--root <dir>`):
-   - Deploys `pnetlab-native-panels.css` (`?v=azamnp1`) and `pnetlab-native-panels-enhancements.js` (`?v=azamnp1`) into `themes/*/css/`, `themes/*/js/`, and registers them cleanly in `themes/*/index.html` (preserving every existing `?v=azam*` tag).
+   - Deploys `pnetlab-native-panels.css` (dynamic `?v=azam-<sha8>`) and `pnetlab-native-panels-enhancements.js` (dynamic `?v=azam-<sha8>`) into `themes/*/css/`, `themes/*/js/`, and registers them cleanly in `themes/*/index.html` (preserving every existing `?v=azam*` tag).
    - Patches `html/console/captures-init.js` + `html/console/captures.html` (`/* AZAM-PATCH:CAPTURES-ENH */`) to add **`Download PCAP`** per capture tab, **`Stop All`**, and **`Active` count pill** (with clean `--check` and `--rollback`).
-   - Patches `/opt/unetlab/scripts/pnet_validation_transport.py` (`# AZAM-PATCH:VAL-DUALSTACK`) to accept dual-stack **IPv4 + IPv6** addresses (`ping`, `trace`, `tcp connect`, `nslookup @server`) and **Jumbo MTU** payload sizes (`0..9188`), keeping strict length/charset/symlink/peer-UID bounds intact.
+   - Patches `/opt/unetlab/scripts/pnet_validation_transport.py` (`# AZAM-PATCH:VAL-DUALSTACK`) to accept dual-stack **IPv4 + IPv6** addresses (`ping`) and **Jumbo MTU** payload sizes (`0..9188` IPv4 / `0..9168` IPv6), keeping strict length/charset/symlink/peer-UID bounds intact.
 4. **`Azam/Patches/apply-fixes.py` & `Azam/Patches/scripts/test-suite.py`:**
    - Register `patch-native-panels.py` in `HOST_PATCH_SCRIPTS`.
    - Append `Optimization 36` verifying all native panel overlays, `captures-init.js` enhancements, `pnet_validation_transport.py` IPv6 + Jumbo MTU acceptance (and invalid command rejection), and `patch-native-panels.py --check`.

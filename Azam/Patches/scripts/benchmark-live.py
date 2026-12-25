@@ -316,7 +316,7 @@ def main():
                     "Legacy VGA Disabled (no -vga std/cirrus)": vga_ok,
                     "1 kHz USB Tablet Stripped": "-usbdevice tablet" not in cmd_str and "usb-tablet" not in cmd_str,
                 }
-            is_vios_or_win_or_nxos = any(k in cmd_str.lower() for k in ("vios", "win-", "win10", "win11", "winserver", "nxos", "asav"))
+            is_vios_or_win_or_nxos = any(k in cmd_str.lower() for k in ("vios", "win-", "win10", "win11", "winserver", "nxos", "asav", "asa-", "asa/", "pix"))
             checks.update({
                 "Lost Tick Policy (discard)": "lost_tick_policy=discard" in cmd_str,
                 "Kernel vhost-net Offloading": ("vhost=on" in cmd_str) if "virtio-net-pci" in cmd_str else True,

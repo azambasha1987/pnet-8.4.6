@@ -422,6 +422,7 @@ def now():
 # NOT inherit globals set in __main__, so the module global 'filename' is None there.
 # Use the passed-in argument instead (correct under fork/forkserver/spawn).
 def main(action, filename, port):
+    handler = None
     try:
         # Connect to the device
         tmp = conntimeout
@@ -543,8 +544,9 @@ def main(action, filename, port):
         print(type(e))  # the exception instance
         print(e.args)   # arguments stored in .args
         print(e)        # __str__ allows args to be printed directly,
-        node_quit(handler)
-        return False
+        if handler is not None:
+            node_quit(handler)
+        sys.exit(1)
 
 if __name__ == "__main__":
     action = None

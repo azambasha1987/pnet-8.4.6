@@ -242,6 +242,7 @@ def main():
                 last_mtime = cur_mtime
                 burst_start_mono = now_mono
                 last_shared_mono = now_mono
+                last_shared_pages = read_pages_sharing()
                 plateau_streak = 0
                 if not heavy_mode:
                     heavy_mode = has_slow_heavy_appliance()
@@ -268,9 +269,15 @@ def main():
 
             if should_stop:
                 # Re-check once right before exit so concurrent triggers aren't missed
-                if get_trigger_mtime() > last_mtime:
-                    last_mtime = get_trigger_mtime()
+                nxt_mtime = get_trigger_mtime()
+                if nxt_mtime > last_mtime:
+                    last_mtime = nxt_mtime
+                    burst_start_mono = time.monotonic()
+                    last_shared_mono = burst_start_mono
+                    last_shared_pages = read_pages_sharing()
                     plateau_streak = 0
+                    if not heavy_mode:
+                        heavy_mode = has_slow_heavy_appliance()
                     continue
                 break
 

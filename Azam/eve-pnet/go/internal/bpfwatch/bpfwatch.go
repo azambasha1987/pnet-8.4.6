@@ -63,11 +63,33 @@ type socketHandle interface {
 type Manager struct {
 	mu      sync.Mutex
 	filters map[string]*ActiveFilter
+	stopCh  chan struct{}
+	once    sync.Once
 }
 
-// NewManager initializes the kernel BPF watch registry.
+// NewManager initializes the kernel BPF watch registry with an idle expiry reaper.
 func NewManager() *Manager {
-	return &Manager{filters: make(map[string]*ActiveFilter)}
+	m := &Manager{
+		filters: make(map[string]*ActiveFilter),
+		stopCh:  make(chan struct{}),
+	}
+	go m.reapLoop()
+	return m
+}
+
+func (m *Manager) reapLoop() {
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-m.stopCh:
+			return
+		case now := <-ticker.C:
+			m.mu.Lock()
+			m.reapExpiredLocked(now)
+			m.mu.Unlock()
+		}
+	}
 }
 
 // ValidateExpression checks syntax safety and disallows shell metacharacters.
@@ -262,6 +284,9 @@ func (m *Manager) Stop(labID, id string) int {
 
 // CloseAll shuts down every open BPF socket cleanly on daemon stop.
 func (m *Manager) CloseAll() {
+	if m.stopCh != nil {
+		m.once.Do(func() { close(m.stopCh) })
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for k, f := range m.filters {
