@@ -3,7 +3,7 @@
   "sha256": {
     "bin/dc": "2a57f3a8fdb6513ee0b69acc5770d622bdee0fa0aad78e975886b177484b8442",
     "bin/pnet-extctl": "257b7a8427b540902a1e546b5faf5c134f7dc9faf9e826a8e256065313be7b37",
-    "bin/pnet-extd": "736791a3305dd911b02fcb9f32ea53adf70e1fd28bfb276721ca4bdac5b68a0a",
+    "bin/pnet-extd": "e2e6beaf21054e3833c26e7108b7c2df1d7865009773cb14d40103988670265a",
     "ui/ext.css": "9fcb95a06bfd88d8ee8ef329f01b730a6fac96a53a0191201353343cd36f8d45",
     "ui/loader.js": "d294526504d3a16ec2c012bc0331534679a76ecb820f0e57418a71dccb33a810",
     "ui/console-ext/smart-console.js": "7d1839ea647ee2b8dc30dcc356342b70c62a0a8bfb80c2e39020b74db14acee9",

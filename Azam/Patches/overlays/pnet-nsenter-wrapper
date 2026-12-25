@@ -115,8 +115,8 @@ case "$CMD_STR" in
                 WAS_UP=1
                 "$REAL_NSENTER" -t "$TARGET_PID" -n ip link set dev eth0 down >/dev/null 2>&1 || true
             fi
-            "$REAL_NSENTER" "$@"
-            RC=$?
+            RC=0
+            "$REAL_NSENTER" "$@" || RC=$?
             if [ "$RC" -eq 0 ] && [ "$WAS_UP" -eq 1 ] && [ -n "$NEW_NAME" ]; then
                 "$REAL_NSENTER" -t "$TARGET_PID" -n ip link set dev "$NEW_NAME" up >/dev/null 2>&1 || true
             fi
@@ -127,27 +127,34 @@ esac
 
 # Fix 2: Minimal container missing `ip` when nsenter enters mount + net namespace (`-m -n`)
 if [ -n "$TARGET_PID" ] && [ "$HAS_MOUNT" -eq 1 ] && [ "$HAS_NET" -eq 1 ]; then
+    _STRIP_MNT=0
     case "$(basename -- "$CMD_BIN" 2>/dev/null || echo "$CMD_BIN")" in
         ip|ip.real)
-            if [ -d "/proc/$TARGET_PID/root" ] && [ ! -x "/proc/$TARGET_PID/root/sbin/ip" ] && [ ! -x "/proc/$TARGET_PID/root/usr/sbin/ip" ]; then
-                # Strip mount flags (-m/--mount) while preserving net flags and remaining argv
-                set -- "$REAL_NSENTER" "$@"
-                TOTAL=$#
-                I=1
-                while [ "$I" -le "$TOTAL" ]; do
-                    CUR="$1"
-                    shift
-                    case "$CUR" in
-                        -m|--mount|--mount=*) ;;
-                        -mn|-nm) set -- "$@" "-n" ;;
-                        *) set -- "$@" "$CUR" ;;
-                    esac
-                    I=$((I + 1))
-                done
-                exec "$@"
-            fi
+            _STRIP_MNT=1
+            ;;
+        sh|bash)
+            case "$CMD_STR" in
+                *"ip "*|*"/sbin/ip"*|*"/usr/sbin/ip"*) _STRIP_MNT=1 ;;
+            esac
             ;;
     esac
+    if [ "$_STRIP_MNT" -eq 1 ] && [ -d "/proc/$TARGET_PID/root" ] && [ ! -x "/proc/$TARGET_PID/root/sbin/ip" ] && [ ! -x "/proc/$TARGET_PID/root/usr/sbin/ip" ]; then
+        # Strip mount flags (-m/--mount) while preserving net flags and remaining argv
+        set -- "$REAL_NSENTER" "$@"
+        TOTAL=$#
+        I=1
+        while [ "$I" -le "$TOTAL" ]; do
+            CUR="$1"
+            shift
+            case "$CUR" in
+                -m|--mount|--mount=*) ;;
+                -mn|-nm) set -- "$@" "-n" ;;
+                *) set -- "$@" "$CUR" ;;
+            esac
+            I=$((I + 1))
+        done
+        exec "$@"
+    fi
 fi
 
 exec "$REAL_NSENTER" "$@"

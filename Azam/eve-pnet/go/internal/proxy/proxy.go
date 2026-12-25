@@ -266,7 +266,9 @@ func writeCapturedResponse(w http.ResponseWriter, status int, hdr http.Header, b
 		}
 	}
 	w.WriteHeader(status)
-	_, _ = w.Write(body)
+	if len(body) > 0 && status != http.StatusNoContent && status != http.StatusNotModified {
+		_, _ = w.Write(body)
+	}
 }
 
 func (h *Handler) triggerAsyncTeardown() {
