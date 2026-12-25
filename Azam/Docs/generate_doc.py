@@ -244,7 +244,7 @@ def build_offline_install_doc(output_path):
     p_title = doc.add_paragraph()
     p_title.paragraph_format.space_before = Pt(0)
     p_title.paragraph_format.space_after = Pt(2)
-    r_title = p_title.add_run("PNET-GO Multi-Node Cluster Offline Installation Guide")
+    r_title = p_title.add_run("PNETLab 8.4.6 Multi-Node Cluster Offline Installation Guide")
     r_title.font.name = 'Segoe UI'
     r_title.font.size = Pt(18)
     r_title.font.bold = True
@@ -261,7 +261,7 @@ def build_offline_install_doc(output_path):
     p_meta = doc.add_paragraph()
     p_meta.paragraph_format.space_before = Pt(0)
     p_meta.paragraph_format.space_after = Pt(14)
-    r_meta = p_meta.add_run("Author: Azam Basha (AzamLabs) • Release: PNET-GO Production v8.4.1 (\"Resolute\", 8.4.1resolute1) • December 2026")
+    r_meta = p_meta.add_run("Author: Azam Basha (AzamLabs) • Release: PNETLab Go Production v8.4.6 (\"Resolute\", 8.4.6resolute1) • December 2026")
     r_meta.font.name = 'Segoe UI'
     r_meta.font.size = Pt(9)
     r_meta.font.italic = True
@@ -270,7 +270,7 @@ def build_offline_install_doc(output_path):
     # Table of Contents
     add_heading_3(doc, "Table of Contents")
     toc_items = [
-        "1. PNET-GO Cluster Architecture & Role Overview",
+        "1. PNETLab 8.4.6 Cluster Architecture & Role Overview",
         "2. Master Node Offline Installation (Cluster Controller)",
         "3. Satellite Node Offline Installation (Compute Worker)",
         "4. Cluster Verification & Multi-Node Testing",
@@ -291,11 +291,11 @@ def build_offline_install_doc(output_path):
     # =========================================================================
     # SECTION 1
     # =========================================================================
-    add_heading_1(doc, "1. PNET-GO Cluster Architecture & Role Overview")
+    add_heading_1(doc, "1. PNETLab 8.4.6 Cluster Architecture & Role Overview")
 
     add_heading_2(doc, "1.1 Distributed Cluster Model: Master Controller vs. Satellite Worker")
     add_paragraph(doc, 
-        "PNET-GO v8.4.1 (\"Resolute\") features a distributed multi-node clustering engine written in Go. The environment separates management and execution "
+        "PNETLab v8.4.6 (\"Resolute\") features a distributed multi-node clustering engine written in Go (plus Multi-Config Sets, native pnet0 IPv6, docker_net/wg_net settings, trusted_proxies, and a 44-tool MCP server). The environment separates management and execution "
         "across two dedicated roles governed by /etc/pnetlab/role.conf ('role = master' or 'role = satellite'):")
     
     add_bullet(doc, 
@@ -341,7 +341,7 @@ def build_offline_install_doc(output_path):
         ["TCP 443 / 80 (HTTPS/WSS)", "Client Browser & Satellite", "Master Node", "Web UI, REST API, and WSS console/labstate proxy; Satellite join handshake (/cluster/api.php?action=join). Port 80 redirects to 443."],
         ["TCP 9050 (Cluster RPC)", "Master Node", "Satellite Node", "Cluster RPC execution, telemetry, and proxied console listener managed by pnetlab-execd on Satellite"],
         ["TCP 22 (SSH/rrsync)", "Master Node", "Satellite Node", "Synchronization of images, icons, templates, and cluster deb pushes (SSH key restricted via rrsync to /opt/unetlab)"],
-        ["UDP 51820 (WireGuard, optional)", "Master Node", "Satellite Node", "Optional encrypted Secure tunnel for satellite lab links and browser consoles in 8.4.1"],
+        ["UDP 51820 (WireGuard, optional)", "Master Node", "Satellite Node", "Optional encrypted Secure tunnel for satellite lab links and browser consoles (wg_net in 8.4.6)"],
         ["127.0.0.1:8024 / :8029", "Local Host Only", "Local Host Only", "Loopback-only pnetlab-webd console/labstate (:8024) and internal HTTP backend (:8029); NEVER exposed on LAN"]
     ]
     add_data_table(doc, port_headers, port_rows, col_widths=[1.5, 1.2, 1.2, 2.6])
@@ -352,52 +352,50 @@ def build_offline_install_doc(output_path):
     add_heading_1(doc, "2. Master Node Offline Installation (Cluster Controller)")
     add_paragraph(doc, 
         "The Master Node acts as the central cluster manager, hosting the SQLite database, web/console services, and cluster controller endpoints. "
-        "Every PNetLab-specific artifact (pnetlab-go, pnetlab-go-docker, pnetlab-go-bridge-dkms, libssl1.1, lib32gcc1, guacd, OCI node images, and Azam-Patches) "
+        "Every PNetLab-specific artifact (pnetlab-go, pnetlab-go-docker, libssl1.1, lib32gcc1, guacd, OCI node images, and Azam/{Patches,Customization,eve-pnet}) "
         "installs locally from disk without PNetLab cloud servers. On a fresh bare Ubuntu 26.04 host, standard Ubuntu and Docker CE APT repositories "
         "(or a local offline APT cache/mirror) are still required during Steps 4 and 6 for base OS libraries and docker-ce.")
 
-    add_heading_2(doc, "Step 1: Stage PNET-GO on Master Server")
-    add_paragraph(doc, "Place the complete PNET-GO bundle directory (including pnetlab-debs/, deps/, guac/, oci-images*, and Azam-Patches/) at /opt/PNET-GO:")
+    add_heading_2(doc, "Step 1: Stage pnet-8.4.6 on Master Server")
+    add_paragraph(doc, "Place the complete pnet-8.4.6 bundle directory (including pnetlab-debs/, deps/, guac/, oci-images*, and Azam/) at /opt/pnet-8.4.6:")
     add_code_block(doc, 
-"""# If cloning scripts via Git (ensure binary bundle dirs pnetlab-debs/, deps/, etc. are also staged):
-git clone https://github.com/azambasha1987/PNET-GO.git /opt/PNET-GO
+"""# Clone the complete offline bundle repository (includes pnetlab-debs/, deps/, guac/, and Azam/):
+git clone https://github.com/azambasha1987/pnet-8.4.6.git /opt/pnet-8.4.6
 
-# If transferring the complete offline bundle via SCP/USB:
-# Extract/copy all files into /opt/PNET-GO and change into that directory:
-cd /opt/PNET-GO""")
+# Or if transferring an archive via SCP/USB, extract into /opt/pnet-8.4.6 and cd into it:
+cd /opt/pnet-8.4.6""")
 
     add_heading_2(doc, "Step 2: Enforce Permissions & Sanitize Line Endings")
     add_paragraph(doc, "Sanitize any Windows CRLF line endings and enforce executable permissions across all shell/Python scripts and helpers:")
     add_code_block(doc, 
-r"""cd /opt/PNET-GO
-find . -maxdepth 4 -type f \( -name '*.sh' -o -name '*.py' -o -name 'pnet-qemu-wrapper' -o -name 'pnet-azam-selfheal' \) -exec sed -i 's/\r$//' {} +
-find . -maxdepth 4 -type f \( -name '*.sh' -o -name '*.py' -o -name 'pnet-qemu-wrapper' -o -name 'pnet-azam-selfheal' \) -exec chmod +x {} +""")
+r"""cd /opt/pnet-8.4.6
+find . -maxdepth 5 -type f \( -name '*.sh' -o -name '*.py' -o -name 'pnet-qemu-wrapper' -o -name 'pnet-azam-selfheal' -o -name 'eve-pnet-selfheal' -o -name 'eve-pnet-qemu-mac-hook' \) -exec sed -i 's/\r$//' {} +
+find . -maxdepth 5 -type f \( -name '*.sh' -o -name '*.py' -o -name 'pnet-qemu-wrapper' -o -name 'pnet-azam-selfheal' -o -name 'eve-pnet-selfheal' -o -name 'eve-pnet-qemu-mac-hook' \) -exec chmod +x {} +""")
 
     add_heading_2(doc, "Step 3: Run the Master Production Installer")
-    add_paragraph(doc, "Execute the production installation script on the Master host (automatically reboots on completion unless --no-reboot is passed; pass --no-updates to skip the online-update prompt non-interactively):")
-    add_code_block(doc, "sudo bash install-pnetlab-8.4.1-resolute.sh")
-    add_callout(doc, "[AUTOMATED] Zero-Touch Production Hardening & Self-Healing (Azam-Patches)",
-        "During Step 14, the installer automatically triggers Azam-Patches/apply-fixes.sh (which invokes apply-fixes.py and apply-optimizations.sh "
-        "after network/ovfstartup/hosts setup). "
-        "This deploys all active 8.4.1resolute1 hotfixes and hypervisor optimizations plus Solution 1 persistent post-upgrade self-healing: "
-        "staging /usr/local/lib/pnet-azam-patches/, /usr/local/sbin/pnet-azam-selfheal (flock-serialized, re-entrant safe + stale backup purging on package version changes), "
-        "/etc/apt/apt.conf.d/99-pnetlab-azam-patches (DPkg::Post-Invoke), and systemd pnet-azam-postupgrade.path watching /var/lib/dpkg/info/pnetlab-go*.list "
-        "so fixes survive apt upgrade, raw dpkg -i, pnetlab-update, and Satellite .deb pushes automatically. "
-        "Key fixes include Pure Go native TLS (:443/:80) vs Apache loopback detection, ELF .gopclntab export limit & internal/labname path validator patching (dots, spaces, '&', and symbols), "
-        "zz-pnetlab-qemu.conf sysctl precedence, pnet-post-ovfstartup.sh KVM halt_poll_ns tuning, clean pnetlab-host-tune SHA-256 ownership of 80-ifupdown.rules "
-        "(0 conflicts on pnetlab-host-tune plan while dracut 99pnetlabclean & initramfs-tools strip it inside initrd only), "
-        "SQLite WAL ownership, 5-minute pnet-lab-sanitizer.timer, 5-minute satellite orphan cleanup timer, "
-        "cache=none nxosv9k RAM optimization & pnet-qemu-wrapper, Docker JSON deep-merge, ZRAM zstd compression, THP=never, adaptive pnet-ksm-burst (10000/10ms during VM boot -> 2000/20ms steady state, preserving 8.4.1 swappiness=10), and symmetric Fit View canvas centering (?v=azam2).")
+    add_paragraph(doc, "Execute the production installation script on the Master host (reboots automatically on completion; supported flags: --no-reboot, --unsigned-dev-bundle, --force-reinstall):")
+    add_code_block(doc, "sudo bash install-pnetlab-8.4.6-resolute.sh")
+    add_callout(doc, "[AUTOMATED] Pre-Verify Patches + Post-Verify Skins & eve-pnet Pipeline (Azam/)",
+        "Right before upstream verification (log \"=== Verification ===\"), the installer triggers Azam/Patches/apply-fixes.sh "
+        "(invoking apply-fixes.py and apply-optimizations.sh). After all upstream verification checks pass (keeping webd_holds_web_ports intact), "
+        "it runs Azam/Customization/scripts/install-azam-skins.py --apply (staging /usr/local/lib/pnet-azam-customization/ and preserving stock themes by default unless --default-skin is passed) "
+        "and Azam/eve-pnet/apply-eve-pnet.sh (deploying pnet-extd on :443/:80 with /etc/pnetlab/role.conf auto-detection and APT self-healing). "
+        "Azam/Patches also stages /usr/local/lib/pnet-azam-patches/, /usr/local/sbin/pnet-azam-selfheal (flock-serialized + stale backup purging on package upgrades), "
+        "/etc/apt/apt.conf.d/99-pnetlab-azam-patches (DPkg::Post-Invoke), and pnet-azam-postupgrade.path watching /var/lib/dpkg/info/pnetlab-go*.list. "
+        "Key fixes include Pure Go TLS/proxy reconciliation, ELF .gopclntab export limit & internal/labname path validator patching (dots, spaces, '&', symbols), "
+        "rebased 8.4.6 config_*.py overlays, zz-pnetlab-qemu.conf sysctl precedence, pnet-post-ovfstartup.sh KVM halt_poll_ns=0 tuning, 80-ifupdown.rules dracut/initramfs cleanup, "
+        "SQLite WAL ownership, 5-minute pnet-lab-sanitizer.timer & satellite orphan cleanup, cache=none nxosv9k RAM optimization & pnet-qemu-wrapper, "
+        "ZRAM zstd, THP=never, pnet-ksm-burst (10000/10ms -> 2000/20ms preserving 8.4.x swappiness=10), universal UI panel fixes, and symmetric Fit View centering (?v=azam3).")
     add_paragraph(doc, "The installer executes sequentially across 14 numbered steps ([1/14] through [14/14]) with a progress UI and full logging to /var/log/install-pnetlab-resolute.log:")
 
     phase_headers = ["Installer Steps", "Stage Title", "Key Operations"]
     phase_rows = [
         ["[1/14] – [3/14]", "Preflight & Repo Prep", "Cleans stale dpkg locks, sets root password, refreshes APT metadata, and removes conflicting distro docker.io / containerd / runc."],
         ["[4/14] – [6/14]", "OS Libs, Compat & Docker", "Installs base Ubuntu libs + qemu-system-x86, side-loads libssl1.1 + lib32gcc1 dummy, and installs Docker CE ('resolute')."],
-        ["[7/14] – [9/14]", "PNetLab Deps, QEMU & guacd", "Installs local pnetlab-go / pnetlab-go-docker / bridge-dkms packages, floors kernel + runs pnetlab-host-tune, wires /opt/qemu -> stock QEMU, verifies guacd."],
+        ["[7/14] – [9/14]", "PNetLab Deps, QEMU & guacd", "Installs local pnetlab-go & pnetlab-go-docker packages, floors kernel + runs pnetlab-host-tune, wires /opt/qemu -> stock QEMU, verifies guacd."],
         ["[10/14]", "Container & Config Content", "Loads bundled OCI/Docker node images and merges bundle config_scripts into /opt/unetlab/config_scripts."],
-        ["[11/14] – [12/14]", "Web Ingress & Least Privilege", "Configures pnetlab-webd (:443/:80; loopback 127.0.0.1:8024/:8029), pnet-shell-lane.socket, GUAC_CRYPT_KEY, AI/MCP deps, and retires legacy www-data sudoers grant."],
-        ["[13/14] – [14/14]", "Hardening, DB, Patches & Reboot", "Applies permissions, ifupdown/98-pnet0-mac.link/ovfstartup setup, checks SQLite DB, runs Azam-Patches/apply-fixes.sh, executes sanity checks, and reboots."]
+        ["[11/14] – [12/14]", "Web Ingress & Least Privilege", "Configures pnetlab-webd (:443/:80; loopback 127.0.0.1:8024/:8029), pnet-shell-lane.socket, GUAC_CRYPT_KEY, AI/MCP (44 tools), and retires legacy www-data sudoers grant."],
+        ["[13/14] – [14/14]", "Hardening, Verification & Add-ons", "Applies permissions/ifupdown/ovfstartup setup, runs Azam/Patches pre-verification, passes upstream Verification, applies Azam/Customization skins + Azam/eve-pnet, and reboots."]
     ]
     add_data_table(doc, phase_headers, phase_rows, col_widths=[1.2, 1.7, 3.6])
 
@@ -427,7 +425,7 @@ find . -maxdepth 4 -type f \( -name '*.sh' -o -name '*.py' -o -name 'pnet-qemu-w
     add_code_block(doc, 
 r"""# Verify staged deb packages in satellite directory
 ls -lh /opt/unetlab/data/satellite/
-# Expected: pnetlab-go_*.deb, pnetlab-go-docker_*.deb (and bridge-dkms deb if installed)
+# Expected: pnetlab-go_*.deb and pnetlab-go-docker_*.deb
 
 # Verify engine database integrity (SQLite)
 sudo /usr/sbin/pnetlab-ctl db check -file /var/lib/pnetlab/db/pnetlab.db
@@ -445,31 +443,31 @@ sudo /usr/sbin/pnetlab-ctl db check -file /var/lib/pnetlab/db/pnetlab.db
         "Satellite nodes provide horizontal compute expansion. They execute virtual machines and container nodes while offloading "
         "CPU and RAM from the Master controller.")
 
-    add_heading_2(doc, "Step 1: Stage PNET-GO on Satellite Server")
-    add_paragraph(doc, "Copy the PNET-GO bundle directory to /opt/PNET-GO on the Satellite host (via SCP/USB; stage via /tmp first if using a non-root SSH user):")
+    add_heading_2(doc, "Step 1: Stage pnet-8.4.6 on Satellite Server")
+    add_paragraph(doc, "Copy the pnet-8.4.6 bundle directory to /opt/pnet-8.4.6 on the Satellite host (via SCP/USB or git clone; stage via /tmp first if using a non-root SSH user):")
     add_code_block(doc, 
 """# Example SCP from Master to a non-root user on Satellite:
-# scp -r /opt/PNET-GO user@<satellite-ip>:/tmp/PNET-GO
+# scp -r /opt/pnet-8.4.6 user@<satellite-ip>:/tmp/pnet-8.4.6
 
-# On Satellite: Move bundle into /opt/PNET-GO as root
-sudo mv /tmp/PNET-GO /opt/PNET-GO
-cd /opt/PNET-GO""")
+# On Satellite: Move bundle into /opt/pnet-8.4.6 as root
+sudo mv /tmp/pnet-8.4.6 /opt/pnet-8.4.6
+cd /opt/pnet-8.4.6""")
 
     add_heading_2(doc, "Step 2: Enforce Permissions & Sanitize Line Endings")
     add_code_block(doc, 
-r"""cd /opt/PNET-GO
-find . -maxdepth 4 -type f \( -name '*.sh' -o -name '*.py' -o -name 'pnet-qemu-wrapper' -o -name 'pnet-azam-selfheal' \) -exec sed -i 's/\r$//' {} +
-find . -maxdepth 4 -type f \( -name '*.sh' -o -name '*.py' -o -name 'pnet-qemu-wrapper' -o -name 'pnet-azam-selfheal' \) -exec chmod +x {} +""")
+r"""cd /opt/pnet-8.4.6
+find . -maxdepth 5 -type f \( -name '*.sh' -o -name '*.py' -o -name 'pnet-qemu-wrapper' -o -name 'pnet-azam-selfheal' -o -name 'eve-pnet-selfheal' -o -name 'eve-pnet-qemu-mac-hook' \) -exec sed -i 's/\r$//' {} +
+find . -maxdepth 5 -type f \( -name '*.sh' -o -name '*.py' -o -name 'pnet-qemu-wrapper' -o -name 'pnet-azam-selfheal' -o -name 'eve-pnet-selfheal' -o -name 'eve-pnet-qemu-mac-hook' \) -exec chmod +x {} +""")
 
     add_heading_2(doc, "Step 3: Run Satellite Production Installer (--no-reboot)")
     add_paragraph(doc, 
         "Launch the installer on the Satellite using the --no-reboot flag. This installs the required virtualization packages, "
         "QEMU wiring, Docker CE, and pnetlab-go daemons while allowing you to join the cluster immediately before the first boot:")
-    add_code_block(doc, "sudo bash install-pnetlab-8.4.1-resolute.sh --no-reboot")
-    add_callout(doc, "[NOTE] Satellite Role & Master Delegation", 
+    add_code_block(doc, "sudo bash install-pnetlab-8.4.6-resolute.sh --no-reboot")
+    add_callout(doc, "[NOTE] Satellite Role & Auto-Reconciliation", 
                 "The installer stages the base packages initially as 'master'. Upon running pnet-satellite-join in Step 4, "
-                "/etc/pnetlab/role.conf switches to 'role = satellite', pnetlab-webd restricts itself to health routes only (no local web UI or login), "
-                "and pnetlab-execd opens cluster RPC (:9050) so all lab jobs and consoles are dispatched and proxied from the Master.")
+                "/etc/pnetlab/role.conf switches to 'role = satellite', pnet-azam-selfheal --force and eve-pnet-selfheal run automatically, "
+                "pnet-extd is stopped/disabled so pnetlab-webd serves health routes only, and pnetlab-execd opens cluster RPC (:9050).")
 
     add_heading_2(doc, "Step 4: Execute Cluster Join (pnet-satellite-join)")
     add_paragraph(doc, 
@@ -619,29 +617,33 @@ systemctl status guacd --no-pager
 systemctl status pnet-shell-lane.socket --no-pager
 
 # 4. Verify path validator & ELF export limit checks
-sudo python3 /opt/PNET-GO/Azam-Patches/scripts/patch-path-validator.py --check
+sudo python3 /opt/pnet-8.4.6/Azam/Patches/scripts/patch-path-validator.py --check
 # Expected: Exit status 0 and all 5 validators report [UPSTREAM RESOLVED] ... Already Patched
-sudo python3 /opt/PNET-GO/Azam-Patches/scripts/patch-export-limits.py --check
+sudo python3 /opt/pnet-8.4.6/Azam/Patches/scripts/patch-export-limits.py --check
 # Expected: [UPSTREAM RESOLVED] No legacy 10,000-item / 1 GiB archive cap
 
-# 5. Verify 17-point hypervisor, cluster & Solution 1 self-healing test suite
-sudo python3 -B /opt/PNET-GO/Azam-Patches/scripts/test-suite.py
-# Expected: RESULTS: 17/17 Optimizations Verified. 0 Failures.
+# 5. Verify 36-point hypervisor, UI/observability & Solution 1 self-healing test suite
+sudo python3 -B /opt/pnet-8.4.6/Azam/Patches/scripts/test-suite.py
+# Expected: RESULTS: 36/36 Optimizations Verified. 0 Failures.
 
-# 6. Verify pnetlab-host-tune zero conflicts & strict Solution 1 patch check
+# 6. Verify host-tune, Solution 1 patches, Studio skins & eve-pnet extensions
 sudo pnetlab-host-tune plan
 # Expected: host-tune: nothing to do
 sudo bash /usr/local/lib/pnet-azam-patches/apply-fixes.sh --check
 # Expected: Exit status 0 (all bundle, binary, OS, and self-healing checks active)
-systemctl is-active pnet-azam-postupgrade.path
-# Expected: active""")
+sudo python3 /usr/local/lib/pnet-azam-customization/scripts/install-azam-skins.py --check
+# Expected: [CHECK OK] Azam/Customization Studio skins verified.
+sudo python3 /usr/local/lib/eve-pnet/apply-eve-pnet.py --check
+# Expected: [CHECK OK] eve-pnet installation verified with zero drift.
+systemctl is-active pnet-azam-postupgrade.path pnet-extd.service
+# Expected: active (master) / pnet-extd inactive or omitted on satellite""")
 
     # =========================================================================
     # SECTION 6
     # =========================================================================
     add_heading_1(doc, "6. Post-Install Upgrades & Self-Healing Persistence (Solution 1)")
     add_paragraph(doc,
-        "Whenever a future upstream release or offline bundle arrives, PNET-GO preserves all Azam-Patches fixes "
+        "Whenever a future upstream release or offline bundle arrives, PNETLab 8.4.6 preserves all Azam/Patches, Azam/Customization, and Azam/eve-pnet layers "
         "using two layers: pre-install bundle reconciliation and persistent post-upgrade host self-healing:")
 
     add_heading_2(doc, "6.1 Upgrading via pnetlab-update or Offline Bundle")
@@ -649,9 +651,9 @@ systemctl is-active pnet-azam-postupgrade.path
     add_bullet(doc, "Even if an upgrade occurs out-of-band via apt upgrade, raw dpkg -i, pnetlab-update, or a Master -> Satellite .deb push, Solution 1 automatically heals the host without manual steps.", bold_prefix="• Automatic Host Self-Healing: ")
 
     add_heading_2(doc, "6.2 Solution 1 Components & Verification")
-    add_bullet(doc, "Staging bundle at /usr/local/lib/pnet-azam-patches/ with dispatcher /usr/local/sbin/pnet-azam-selfheal (flock-serialized, re-entrant guard, waits on dpkg locks).", bold_prefix="1. Dispatcher & Stage: ")
-    add_bullet(doc, "Dual triggers via /etc/apt/apt.conf.d/99-pnetlab-azam-patches (DPkg::Post-Invoke) and pnet-azam-postupgrade.path watching /var/lib/dpkg/info/pnetlab-go*.list.", bold_prefix="2. APT + Systemd Triggers: ")
-    add_bullet(doc, "When pnetlab-go changes version, stale .orig / .backup-* files from the older version are purged automatically before re-applying binary/UI patches and updating /var/lib/pnet-azam-patches/applied.state.", bold_prefix="3. Version-Safe Rollback Hygiene: ")
+    add_bullet(doc, "Staging bundles at /usr/local/lib/pnet-azam-patches/ (dispatcher /usr/local/sbin/pnet-azam-selfheal), /usr/local/lib/pnet-azam-customization/, and /usr/local/lib/eve-pnet/ (/usr/local/sbin/eve-pnet-selfheal).", bold_prefix="1. Dispatchers & Stages: ")
+    add_bullet(doc, "Triggers via /etc/apt/apt.conf.d/99-pnetlab-azam-patches, 99-azam-customization-skins, 99-eve-pnet-patches (DPkg::Post-Invoke) and pnet-azam-postupgrade.path / eve-pnet-postupgrade.path watching pnetlab-go*.list.", bold_prefix="2. APT + Systemd Triggers: ")
+    add_bullet(doc, "When pnetlab-go changes version, stale .orig / .backup-* files are purged automatically before re-applying binary/UI patches, Studio skins (preserving /etc/pnetlab/azam-skin.conf), and role-aware eve-pnet overlays (detecting /etc/pnetlab/role.conf).", bold_prefix="3. Version-Safe Rollback Hygiene: ")
     add_code_block(doc,
 r"""# Inspect Solution 1 self-healing state and recent runs
 cat /var/lib/pnet-azam-patches/applied.state
@@ -659,7 +661,9 @@ sudo tail -n 30 /var/log/pnet-azam-selfheal.log
 
 # Force a manual check / repair at any time
 sudo /usr/local/sbin/pnet-azam-selfheal --force
-sudo bash /usr/local/lib/pnet-azam-patches/apply-fixes.sh --check""")
+sudo bash /usr/local/lib/pnet-azam-patches/apply-fixes.sh --check
+sudo python3 /usr/local/lib/pnet-azam-customization/scripts/install-azam-skins.py --check
+sudo python3 /usr/local/lib/eve-pnet/apply-eve-pnet.py --check""")
 
     add_callout(doc, "[SUMMARY] Installation Complete & Production Ready", 
                 "With this multi-node cluster architecture established, your Master controller orchestrates lab sessions securely, "
@@ -669,5 +673,5 @@ sudo bash /usr/local/lib/pnet-azam-patches/apply-fixes.sh --check""")
     print(f"Successfully generated clean Offline Install document at: {output_path}")
 
 if __name__ == '__main__':
-    target = r'E:\PNET-GO\Azam-Docs\Offline Install.docx'
+    target = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'Offline Install.docx')
     build_offline_install_doc(target)

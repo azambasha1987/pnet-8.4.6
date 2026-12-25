@@ -1,5 +1,5 @@
 [Unit]
-Description=PNET-GO Background Stopped QEMU Overlay Compactor
+Description=PNETLab 8.4.6 Background Stopped QEMU Overlay Compactor
 After=local-fs.target
 
 [Service]

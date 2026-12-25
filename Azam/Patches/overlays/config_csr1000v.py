@@ -151,6 +151,16 @@ def node_quit(handler):
         handler.sendline('quit\n')
     handler.close()
 
+def strip_preamble(config):
+    # IOS XE prints its own '% ...' messages (e.g. '% Error using the collection', 0-3 times
+    # per run) between the command echo and the config. Drop them, and blank lines, only
+    # before the first config line: '%' lines in the body (banners) are config.
+    lines = config.split('\n')
+    i = 0
+    while i < len(lines) and (lines[i].strip() == '' or lines[i].lstrip().startswith('%')):
+        i += 1
+    return '\n'.join(lines[i:])
+
 def config_get(handler):
     # Clearing all "expect" buffer
     while True:
@@ -183,14 +193,15 @@ def config_get(handler):
             handler.send(' ')
         else:
             break
-
-    # Manipulating the config
     config = re.sub('\x08', '', config, flags=re.DOTALL)
     config = re.sub(' *--More-- *', '', config, flags=re.DOTALL)
+
+    # Manipulating the config
     config = re.sub('\r', '', config, flags=re.DOTALL)                                      # Unix style
     config = re.sub('.*Using [0-9]+ out of [0-9]+ bytes\n', '', config, flags=re.DOTALL)    # Header
     config = re.sub('.*more system:running-config\n', '', config, flags=re.DOTALL)          # Header
     config = re.sub('!\nend.*', '!\nend\n', config, flags=re.DOTALL)                        # Footer
+    config = strip_preamble(config)                                                         # IOS XE '%' preamble
 
     return config
 

@@ -1,7 +1,7 @@
 {
-  "version": "2.0.0",
-  "engine": "Azam-Patches",
-  "target_release": "8.4.1resolute1",
+  "version": "2.1.0",
+  "engine": "Azam/Patches",
+  "target_release": "8.4.6resolute1",
   "patches": [
     {
       "id": "INSTALLER_LOG_NAME",
@@ -22,7 +22,7 @@
     {
       "id": "INSTALLER_VERIFY_BUNDLE_EXCLUDE",
       "target_glob": "install-pnetlab-*-resolute.sh",
-      "description": "Exclude repo metadata and Azam-Patches/Azam-Docs from 8.4.1 verify_bundle() file check",
+      "description": "Exclude repo metadata and Azam/ from 8.4.6 verify_bundle() file check",
       "action": "installer_verify_bundle_exclude"
     },
     {
@@ -49,23 +49,15 @@
     {
       "id": "INSTALLER_QEMU_OPTIMIZATIONS",
       "target_glob": "install-pnetlab-*-resolute.sh",
-      "description": "Ensure installer triggers Azam-Patches platform hotfixes, hypervisor tuning, and self-healing hooks",
+      "description": "Ensure installer triggers Azam/Patches (pre-verification), Azam/Customization & Azam/eve-pnet (post-verification) hooks",
       "action": "installer_qemu_optimizations"
-    },
-    {
-      "id": "LAB_LAYOUT_SYNC",
-      "target_glob": "install-pnetlab-*-resolute.sh",
-      "description": "Verify installer deploys eager Workspace Lab Layout synchronization",
-      "action": "bundle_hook_check",
-      "markers": ["Azam-Patches/apply-fixes.sh", "Azam-Patches/apply-optimizations.sh"],
-      "label": "Lab layout sync"
     },
     {
       "id": "ENGINE_PATH_VALIDATOR_DOT",
       "target_glob": "install-pnetlab-*-resolute.sh",
       "description": "Verify installer hooks pnetlab-webd path validator patch",
       "action": "bundle_hook_check",
-      "markers": ["patch-path-validator.py", "Azam-Patches/apply-fixes.sh", "Azam-Patches/apply-optimizations.sh"],
+      "markers": ["patch-path-validator.py", "Azam/Patches/apply-fixes.sh", "Azam-Patches/apply-fixes.sh"],
       "label": "Path validator"
     },
     {
@@ -73,7 +65,7 @@
       "target_glob": "install-pnetlab-*-resolute.sh",
       "description": "Verify installer hooks pnetlab-webd export/import archive limit check",
       "action": "bundle_hook_check",
-      "markers": ["patch-export-limits.py", "Azam-Patches/apply-fixes.sh", "Azam-Patches/apply-optimizations.sh"],
+      "markers": ["patch-export-limits.py", "Azam/Patches/apply-fixes.sh", "Azam-Patches/apply-fixes.sh"],
       "label": "Export archive limits"
     }
   ]

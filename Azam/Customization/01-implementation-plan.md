@@ -1,6 +1,6 @@
-# Azam-Customization — 5 Eye-Friendly Studio Skins (Unified Login + 3D-Styled Canvas + GUI) Plan
+# Azam/Customization — 5 Eye-Friendly Studio Skins (Unified Login + 3D-Styled Canvas + GUI) Plan
 
-> **Design Rule & Strict Separation:** Zero harsh bright/white eye-straining colors (removed Pearl Frost Daylight). Every custom skin in `Azam-Customization/` is an **eye-friendly dark studio palette** completely distinct from PNetLab's 8 built-in stock themes, keeps **100% of stock themes and CSS untouched** behind `html[data-azam-skin="..."]`, and locks each **Login Screen (`L2` Aurora Mesh + circular `[data-brand-logo]` halo)** cleanly to its **inside Dashboard, 3D-styled Topology Canvas, and Console**.
+> **Design Rule & Strict Separation:** Zero harsh bright/white eye-straining colors (removed Pearl Frost Daylight). Every custom skin in `Azam/Customization/` is an **eye-friendly dark studio palette** completely distinct from PNetLab's 8 built-in stock themes, keeps **100% of stock themes and CSS untouched** behind `html[data-azam-skin="..."]`, and locks each **Login Screen (`L2` Aurora Mesh + circular `[data-brand-logo]` halo)** cleanly to its **inside Dashboard, 3D-styled Topology Canvas, and Console**.
 
 ---
 
@@ -31,10 +31,10 @@
 
 ---
 
-## 3. Folder Structure (`Azam-Customization/`)
+## 3. Folder Structure (`Azam/Customization/`)
 
 ```
-Azam-Customization/
+Azam/Customization/
 ├── 01-implementation-plan.md          # This finalized blueprint (S1-S5)
 ├── README.md                          # Admin guide & CLI usage
 ├── overlays/

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Patch PNET-GO lab-shell island so customText boxes preserve border / box-shadow / box-sizing.
+"""Patch PNETLab 8.4.6 lab-shell island so customText boxes preserve border / box-shadow / box-sizing.
 
 Root causes fixed:
   1. Upstream CSS allowlist CH omits "box-shadow" and "box-sizing", so Ni()
@@ -41,9 +41,9 @@ CH_RE = re.compile(
 
 # 2. yi() textobject parser: extract border, box-shadow, box-sizing alongside bg/pad/radius
 YI_RE = re.compile(
-    r'(?P<head>Ni\("background-color",(?P<style>[A-Za-z_$][\w$]*)\.background\):null\)\|\|null,)'
-    r'(?P<pad>[A-Za-z_$][\w$]*)=Ni\("padding",(?P=style)\.padding\),'
-    r'(?P<rad>[A-Za-z_$][\w$]*)=Ni\("border-radius",(?P=style)\["border-radius"\]\),'
+    r'(?P<head>(?P<san>[A-Za-z_$][\w$]*)\("background-color",(?P<style>[A-Za-z_$][\w$]*)\["background-color"\]\)\|\|\((?P=style)\.background&&!/\\s\|url\\\(\|,/\.test\((?P=style)\.background\)\?(?P=san)\("background-color",(?P=style)\.background\):null\)\|\|null,)'
+    r'(?P<pad>[A-Za-z_$][\w$]*)=(?P=san)\("padding",(?P=style)\.padding\),'
+    r'(?P<rad>[A-Za-z_$][\w$]*)=(?P=san)\("border-radius",(?P=style)\["border-radius"\]\),'
     r'(?P<mid>(?:[^{}]|\{[^}]*\})*?\{[^{}]*?)'
     r'bg:(?P<bg>[A-Za-z_$][\w$]*),pad:(?P=pad),radius:(?P=rad),font:(?P<font>[A-Za-z_$][\w$]*)\}'
 )
@@ -56,9 +56,9 @@ XF_RE = re.compile(
 
 # 4. JH() Svelte reactive style builder for .pnq-text
 JH_RE = re.compile(
-    r'(?P<var>[A-Za-z_$][\w$]*)=E\(\(\)=>\(n\((?P<st>[A-Za-z_$][\w$]*)\)\.bg\?`background-color:\$\{n\((?P=st)\)\.bg\};`:""\)'
-    r'\+\(n\((?P=st)\)\.pad\?`padding:\$\{n\((?P=st)\)\.pad\};`:""\)'
-    r'\+\(n\((?P=st)\)\.radius\?`border-radius:\$\{n\((?P=st)\)\.radius\};`:""\)\)'
+    r'(?P<var>[A-Za-z_$][\w$]*)=(?P<eff>[A-Za-z_$][\w$]*)\(\(\)=>\((?P<get>[A-Za-z_$][\w$]*)\((?P<st>[A-Za-z_$][\w$]*)\)\.bg\?`background-color:\$\{(?P=get)\((?P=st)\)\.bg\};`:""\)'
+    r'\+\((?P=get)\((?P=st)\)\.pad\?`padding:\$\{(?P=get)\((?P=st)\)\.pad\};`:""\)'
+    r'\+\((?P=get)\((?P=st)\)\.radius\?`border-radius:\$\{(?P=get)\((?P=st)\)\.radius\};`:""\)\)'
 )
 
 INDEX_SCRIPT_RE_TMPL = r'(/themes/[^/"\'\s>]+/islands/js/{fname})(?:\?[^"\'\s>]+)?'
@@ -140,17 +140,18 @@ def _apply_hunks(content):
     if len(yi_matches) != 1:
         return None, f"Expected 1 yi() textobject parser match, found {len(yi_matches)}"
     m = yi_matches[0]
+    san = m.group("san")
     st = m.group("style")
     pad = m.group("pad")
     rad = m.group("rad")
     bg = m.group("bg")
     font = m.group("font")
     yi_repl = (
-        f"{m.group('head')}{pad}=Ni(\"padding\",{st}.padding),"
-        f"{rad}=Ni(\"border-radius\",{st}[\"border-radius\"]),"
-        f"_azbdr=Ni(\"border\",{st}.border),"
-        f"_azshd=Ni(\"box-shadow\",{st}[\"box-shadow\"]),"
-        f"_azbsz=Ni(\"box-sizing\",{st}[\"box-sizing\"]),"
+        f"{m.group('head')}{pad}={san}(\"padding\",{st}.padding),"
+        f"{rad}={san}(\"border-radius\",{st}[\"border-radius\"]),"
+        f"_azbdr={san}(\"border\",{st}.border),"
+        f"_azshd={san}(\"box-shadow\",{st}[\"box-shadow\"]),"
+        f"_azbsz={san}(\"box-sizing\",{st}[\"box-sizing\"]),"
         f"{m.group('mid')}"
         f"bg:{bg},pad:{pad},radius:{rad},border:_azbdr,shadow:_azshd,boxSizing:_azbsz,font:{font}}}"
     )
@@ -178,14 +179,16 @@ def _apply_hunks(content):
         return None, f"Expected 1 JH() Svelte renderer match, found {len(jh_matches)}"
     m = jh_matches[0]
     var = m.group("var")
+    eff = m.group("eff")
+    get = m.group("get")
     st_v = m.group("st")
     jh_repl = (
-        f'{var}=E(()=>(n({st_v}).bg?`background-color:${{n({st_v}).bg}};`:"")'
-        f'+(n({st_v}).pad?`padding:${{n({st_v}).pad}};`:"")'
-        f'+(n({st_v}).radius?`border-radius:${{n({st_v}).radius}};`:"")'
-        f'+(n({st_v}).border?`border:${{n({st_v}).border}};`:"")'
-        f'+(n({st_v}).shadow?`box-shadow:${{n({st_v}).shadow}};`:"")'
-        f'+(n({st_v}).boxSizing?`box-sizing:${{n({st_v}).boxSizing}};`:""))'
+        f'{var}={eff}(()=>({get}({st_v}).bg?`background-color:${{{get}({st_v}).bg}};`:"")'
+        f'+({get}({st_v}).pad?`padding:${{{get}({st_v}).pad}};`:"")'
+        f'+({get}({st_v}).radius?`border-radius:${{{get}({st_v}).radius}};`:"")'
+        f'+({get}({st_v}).border?`border:${{{get}({st_v}).border}};`:"")'
+        f'+({get}({st_v}).shadow?`box-shadow:${{{get}({st_v}).shadow}};`:"")'
+        f'+({get}({st_v}).boxSizing?`box-sizing:${{{get}({st_v}).boxSizing}};`:""))'
     )
     new_content = new_content[:m.start()] + jh_repl + new_content[m.end():]
 
@@ -202,7 +205,7 @@ def patch_lab_shell_file(target_path, dry_run=False, check_mode=False):
         return "patched"
 
     # Upstream resolution check: yi() already captures boxSizing & xf() emits box-shadow
-    if re.search(r'boxSizing\s*:\s*Ni\("box-sizing"', content) and 'box-shadow:' in content and 'e.border&&' in content:
+    if re.search(r'boxSizing\s*:\s*[A-Za-z_$][\w$]*\("box-sizing"', content) and 'box-shadow:' in content and 'e.border&&' in content:
         log(f"{fname}: Upstream lab-shell already preserves border/box-shadow/box-sizing.", "UPSTREAM RESOLVED")
         return "upstream"
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """patch-network-watcher.py — Universal Network Watcher Fixes & Enhancements for Any PNetLab VM.
-Maintained in Azam-Patches/scripts/ (supports --dry-run, --check, --rollback, --root <dir>).
+Maintained in Azam/Patches/scripts/ (supports --dry-run, --check, --rollback, --root <dir>).
 
 Universal Fixes (Any Theme, Any Layout, Standalone or Clustered, Future .deb Upgrades):
   1. Quickbar & Sidebar Clearance + 2-Row Filter Grid + Button Contrast + Legacy CSS Cleanup
@@ -241,7 +241,7 @@ def patch_linkwatch_daemon(root="/", dry_run=False, check_mode=False):
 
     txt = open(dpath, "r", encoding="utf-8", errors="replace").read()
     if DAEMON_MARKER in txt:
-        log("pnetlab-linkwatchd.py already contains Azam-Patches telemetry & decode fast-path.", "FIXED")
+        log("pnetlab-linkwatchd.py already contains Azam/Patches telemetry & decode fast-path.", "FIXED")
         return True
 
     required_anchors = [

@@ -1,22 +1,22 @@
-# EVE-NG PE 7.10 & v7.4.0-1 vs PNETLab Go (`8.4.1resolute1`) — Selected Feature Scope
+# EVE-NG PE 7.10 & v7.4.0-1 vs PNETLab Go (`8.4.6resolute1`) — Selected Feature Scope
 
 **Reference Benchmarks:**
 - `EVE-PE-BOOK-7.10-2026.pdf` (*EVE-NG PE Professional Edition Cookbook, Version 7.10, October 2026*, 289 pages)
 - *EVE-NG Professional v7.4.0-1 Official Release Notes* (HTML5 Console Workspace & Smarter Consoles — **not yet documented in the v7.10 Cookbook**)
 
-**Target Baseline:** `pnetlab-go 8.4.1resolute1` / `pnetlab-go-docker 8.4.1resolute1` + `Azam-Patches` (`f:\pnet-go`)  
-**Updated:** December 19, 2026 (Pruned 9 Cookbook Items + 2 v7.4.0-1 Console Items)
+**Target Baseline:** `pnetlab-go 8.4.6resolute1` / `pnetlab-go-docker 8.4.6resolute1` + `Azam/Patches` (`E:\pnet-8.4.6`)  
+**Updated:** Updated for `8.4.6resolute1` native parity (`GAP-01` & `GAP-07` natively resolved; `GAP-06` narrowed to `nat0` + collision scan)
 
 ---
 
 ## 1. Purpose
 
-This folder (`eve-pnet/`) documents the **user-curated subset of 11 EVE-NG Pro features/options** (9 from the v7.10 Cookbook + 2 from the v7.4.0-1 Release Notes) evaluated against our **PNETLab Go `8.4.1resolute1`** appliance (`pnetlab-webd`, `pnetlab-execd`, `pnetlab-ctl`, Svelte islands, dashboard JS, `console/*`, and `Azam-Patches`).
+This folder (`Azam/eve-pnet/`) documents the **user-curated subset of 11 EVE-NG Pro features/options** (9 from the v7.10 Cookbook + 2 from the v7.4.0-1 Release Notes) evaluated against our **PNETLab Go `8.4.6resolute1`** appliance (`pnetlab-webd`, `pnetlab-execd`, `pnetlab-ctl`, Svelte islands, dashboard JS, `console/*`, and `Azam/Patches`).
 
 Every item recorded here was verified directly against:
-- Extracted `pnetlab-go_8.4.1resolute1_amd64.deb` payloads (`opt/unetlab/html/doc/ai/openapi.yaml`, `main/js/*.js`, `themes/default/islands/js/*.js`, `console/*`, `opt/unetlab/scripts/*`, `control/postinst`)
+- Extracted `pnetlab-go_8.4.6resolute1_amd64.deb` payloads (`opt/unetlab/html/doc/ai/openapi.yaml`, `main/js/*.js`, `themes/default/islands/js/*.js`, `console/*`, `opt/unetlab/scripts/*`, `control/postinst`)
 - `usr/sbin/pnetlab-webd` and `usr/sbin/pnetlab-ctl` symbol/string inspections
-- `Azam-Patches/` and `Azam-Docs/PNETLab-Resolute-Master-Bugs-and-Fixes.md`
+- `Azam/Patches/` and `Azam/Docs/PNETLab-Resolute-Master-Bugs-and-Fixes.md`
 
 ---
 
@@ -24,8 +24,8 @@ Every item recorded here was verified directly against:
 
 | File | Description |
 | :--- | :--- |
-| [README.md](file:///f:/pnet-go/eve-pnet/README.md) / [EVE-vs-PNETLab-Overview.docx](file:///f:/pnet-go/eve-pnet/EVE-vs-PNETLab-Overview.docx) | Executive summary, curated parity matrix (11 selected items), and PNETLab-unique strengths to preserve |
-| [01-missing-features-deep-analysis.md](file:///f:/pnet-go/eve-pnet/01-missing-features-deep-analysis.md) / [01-Missing-Features-Deep-Analysis.docx](file:///f:/pnet-go/eve-pnet/01-Missing-Features-Deep-Analysis.docx) | Detailed technical breakdown of the 11 selected features (`GAP-01` – `GAP-11`), including exact Cookbook vs PNETLab `8.4.1` comparison |
+| [README.md](file:///E:/pnet-8.4.6/Azam/eve-pnet/README.md) / [EVE-vs-PNETLab-Overview.docx](file:///E:/pnet-8.4.6/Azam/eve-pnet/EVE-vs-PNETLab-Overview.docx) | Executive summary, curated parity matrix (11 selected items), and PNETLab-unique strengths to preserve |
+| [01-missing-features-deep-analysis.md](file:///E:/pnet-8.4.6/Azam/eve-pnet/01-missing-features-deep-analysis.md) / [01-Missing-Features-Deep-Analysis.docx](file:///E:/pnet-8.4.6/Azam/eve-pnet/01-Missing-Features-Deep-Analysis.docx) | Detailed technical breakdown of the 11 selected features (`GAP-01` – `GAP-11`), updated for `8.4.6` |
 
 ---
 
@@ -37,11 +37,11 @@ Every item recorded here was verified directly against:
 
 | Domain | Selected EVE-NG Pro Capabilities | PNETLab Go `8.4.1` Status | Priority |
 | :--- | :--- | :--- | :--- |
-| **Lab Config Management** | Multi-Configuration Sets (`GAP-01`: named sets, per-node mixing, `.zip`/`.txt` import-export, script timeout) | **Missing** (single `startup-config` slot only) | P0 |
+| **Lab Config Management** | Multi-Configuration Sets (`GAP-01`: named sets, per-node mixing, `.zip`/`.txt` import-export, script timeout) | **Native in `8.4.6`** (`/api/labs/session/multi_cfg/*` + `RUNNING_FILE`; `eve-pnet` legacy pill retired) | P0 (Native) |
 | **Consoles & User Policy** | Forced Console Mode per User (`GAP-02`: `any` / `native` / `html5` / `html5-desktop`) | **Missing** (users freely toggle `set_html5`) | P1 |
 | **Lab Canvas & Hardware** | Custom Design Logical Topology Editor (`GAP-03`), Custom First Eth MAC (`GAP-04`: `first_eth_mac`) | **Partial / Missing** (`pictures` editor removed; `first_eth_mac` absent) | P1–P2 |
 | **Traffic Filtering** | Arbitrary PCAP/BPF Traffic Filters + Colored Directional Link Overlay + GPT Syntax Helper (`GAP-05`) | **Partial** (`/pnq-linkwatch.php` supports structured presets only, no raw BPF) | P2 |
-| **Networking & Subnets UI** | Customizable `wg0`, `docker0`, `nat0` Subnets in System UI (`GAP-06`), IPv6 Management Interface in Network UI (`GAP-07`) | **Missing** (subnets hardcoded/CLI-only; `network.js` is IPv4-only) | P2–P3 |
+| **Networking & Subnets UI** | Customizable `wg0`, `docker0`, `nat0` Subnets (`GAP-06`), IPv6 Management UI (`GAP-07`) | **`GAP-07` Native in `8.4.6` / `GAP-06` Partial** (`docker_net`, `wg_net`, & `pnet0` IPv6 added natively in `8.4.6`; `eve-pnet` scopes `GAP-06` UI to `nat0` + collision scan) | P2–P3 |
 | **Docker Ecosystem** | `dind` Stack Builder & Privilege Name Tags (`GAP-08`), UI/CLI Container `Commit`, Image `Save/Load .tar` & `dc` CLI Helper (`GAP-09`) | **Partial** (catalog/ad-hoc pull/`rmi` exist; no `dind` stack workflow, UI commit, `.tar` save/load, or `dc` helper) | P2 |
 | **HTML5 Console Workspace (v7.4.0-1)** | Redesigned HTML5 Console Workspace (`GAP-10`: integrated Telnet/VNC/RDP/capture, docked & floating, **split views**, resize, drag-drop tabs) | **Partial (Mostly Present; Split View Missing)** — PNETLab already has docked/floating, resize, drag-drop tabs; missing **multi-pane split views** & unified capture docking | P1 |
 | **Smarter Consoles (v7.4.0-1)** | Smarter, Customizable Consoles (`GAP-11`: device-aware syntax highlighting, custom themes/fonts/colors/prefs, enhanced VNC/clipboard/special keys) | **Mostly Present (Minor Gaps)** — PNETLab already has 10-profile syntax highlighting, themes/fonts/colors, `vkbd`; missing UI-editable syntax rules, pane output filter, VNC scaling/clipboard drawer | P2 |
@@ -50,12 +50,12 @@ Every item recorded here was verified directly against:
 
 ## 4. PNETLab-Unique Strengths to Preserve
 
-When implementing these selected features, **do not regress or replace** capabilities where PNETLab Go `8.4.1` + `Azam-Patches` already exceeds EVE-NG Pro:
+When implementing these selected features, **do not regress or replace** capabilities where PNETLab Go `8.4.6` + `Azam/Patches` already exceeds EVE-NG Pro:
 - **Native Go Engine & SQLite WAL:** `/usr/sbin/pnetlab-webd`, `pnetlab-execd`, `pnetlab-ctl` (zero PHP runtime overhead).
-- **AI Lab Builder & 35-Tool MCP Server:** `/mcp/`, `/api/labs/session/ai/{plan,build}`, OpenAPI drift-gated docs (`/doc/ai/`).
+- **AI Lab Builder & 44-Tool MCP Server:** `/mcp/`, `/api/labs/session/ai/{plan,build}`, OpenAPI drift-gated docs (`/doc/ai/`).
 - **Observability Suite:** Protocol Inspector (`/pnq-prototrace.php`), BGP Best-Path Waterfall (`/pnq-bgppath.php`), Live Topology Overlays (`ospf`/`bgp`/`eigrp`/`stp`/`mst`/`route`), Live Per-Node Telemetry (`/pnq-telemetry.php`, `/pnq-nodestats.php`), and Wi-Fi RF Painter (`/pnq-wifi.php`).
 - **Lab Validation & Assessment Engine:** YAML-backed server-executed node checks (`/api/labs/session/validation`) and Task PDF attachments (`/api/labs/session/tasks/pdf`).
 - **Node Disk Commit / Save-As:** `nodes.commit` (`commit` to base image or `save_as` new QEMU image directory).
 - **Smart Tag-Driven Annotations:** Hull/rect/pill dynamic group overlays around tagged nodes (`smart_annotations`).
 - **Lab PKI & Mail/Self-Service Reset:** Built-in CA/cert issuance (`/pki/api.php`), SMTP templates, and token password resets.
-- **Azam-Patches Hypervisor Stack:** `cache=none`, `MALLOC_ARENA_MAX=2`, `THP=never`, `pnet-ksm-burst`, ZRAM, ISE VirtIO initramfs auto-heal, SD-WAN/WLC RAM tuning, and Solution 1 `dpkg` self-healing.
+- **Azam/Patches Hypervisor Stack:** `cache=none`, `MALLOC_ARENA_MAX=2`, `THP=never`, `pnet-ksm-burst`, ZRAM, ISE VirtIO initramfs auto-heal, SD-WAN/WLC RAM tuning, and Solution 1 `dpkg` self-healing.

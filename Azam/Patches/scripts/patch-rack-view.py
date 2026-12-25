@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """patch-rack-view.py — Universal Rack View Fixes & Enhancements for Any PNetLab VM.
-Maintained in Azam-Patches/scripts/ (supports --dry-run, --check, --rollback, --root <dir>).
+Maintained in Azam/Patches/scripts/ (supports --dry-run, --check, --rollback, --root <dir>).
 
 Universal Fixes (Any Theme, Dark & Light/Solarized, Standalone or Cluster, Future .deb Releases):
   1. RK-BUG-01: Raise #pnq-rack-panel z-index (>= 100095) and clamp drag Y >= 58px below Undo/Notification bars

@@ -1,5 +1,5 @@
 [Unit]
-Description=PNET-GO Automated Lab Modernizer & Sanitizer
+Description=PNETLab 8.4.6 Automated Lab Modernizer & Sanitizer
 After=network.target
 
 [Service]

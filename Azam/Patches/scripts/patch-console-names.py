@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Patch PNET-GO lab-shell island to preserve node display names in telnet:// URLs.
+"""Patch PNETLab 8.4.6 lab-shell island to preserve node display names in telnet:// URLs.
 
 Root cause:
-  PNET-GO's /api/labs/session/nodes returns bare "telnet://<ip>:<port>" URLs,
+  PNETLab 8.4.x /api/labs/session/nodes returns bare "telnet://<ip>:<port>" URLs,
   and the lab-shell bundle's Tv() launcher passes raw telnet:// URLs directly to
   $3(url) without appending #<node_name>. Windows protocol helpers such as
   eve_telnet.vbs rely on the URL fragment (#<device_name>) to pass /N "<name>"

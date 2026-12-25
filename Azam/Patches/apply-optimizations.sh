@@ -134,7 +134,7 @@ elif [ -f /etc/pnetlab-satellite/satd.conf ] || { [ -f /etc/pnetlab-role ] && gr
     HOST_ROLE="satellite"
 fi
 
-echo "=== Applying PNET-GO OS & Hypervisor Optimizations (role=${HOST_ROLE}) ==="
+echo "=== Applying PNETLab 8.4.6 OS & Hypervisor Optimizations (role=${HOST_ROLE}) ==="
 
 # ----------------------------------------------------------------------------
 # [1/10] pnet-host-tuning RAM Threshold & tmpfs Tuning
@@ -426,28 +426,28 @@ fi
 # ----------------------------------------------------------------------------
 # [4/10] Kernel KSM Static Mode Verification & Adaptive Boot-Burst Controller
 # ----------------------------------------------------------------------------
-log_info "[4/10] Verifying upstream 8.4.1 static KSM deduplication & boot-burst..."
+log_info "[4/10] Verifying upstream 8.4.x static KSM deduplication & boot-burst..."
 if [ -f /etc/tmpfiles.d/ksm-advisor.conf ]; then
     if [ "$IS_DRYRUN" -eq 1 ]; then
-        log_drift "Legacy /etc/tmpfiles.d/ksm-advisor.conf present (redundant on 8.4.1)"
+        log_drift "Legacy /etc/tmpfiles.d/ksm-advisor.conf present (redundant on 8.4.x)"
     else
         rm -f /etc/tmpfiles.d/ksm-advisor.conf
         systemctl restart pnetlab-ksm.service >/dev/null 2>&1 || true
         systemctl restart pnetlab-ksm-idle.service >/dev/null 2>&1 || true
-        log_ok "Removed legacy ksm-advisor.conf; deferring to 8.4.1 pnetlab-ksm defaults."
+        log_ok "Removed legacy ksm-advisor.conf; deferring to 8.4.x pnetlab-ksm defaults."
     fi
 fi
 
-# Ensure steady-state /etc/default/pnetlab-ksm stays at low-CPU 8.4.1 baseline (2000/20ms, gate=2)
+# Ensure steady-state /etc/default/pnetlab-ksm stays at low-CPU 8.4.x baseline (2000/20ms, gate=2)
 # so pnet-ksm-burst only elevates to 10000/10ms temporarily during VM boot bursts.
 if [ -f /etc/default/pnetlab-ksm ] && grep -qE '^(KSM_PAGES_TO_SCAN=10000|KSM_IDLE_MIN_QEMU=0)\b' /etc/default/pnetlab-ksm 2>/dev/null; then
     if [ "$IS_DRYRUN" -eq 1 ]; then
-        log_drift "/etc/default/pnetlab-ksm still has manual burst override instead of 8.4.1 baseline"
+        log_drift "/etc/default/pnetlab-ksm still has manual burst override instead of 8.4.x baseline"
     else
         sed -i -E 's/^KSM_PAGES_TO_SCAN=.*/KSM_PAGES_TO_SCAN=2000/; s/^KSM_SLEEP_MS=.*/KSM_SLEEP_MS=20/; s/^KSM_IDLE_MIN_QEMU=.*/KSM_IDLE_MIN_QEMU=2/' /etc/default/pnetlab-ksm
         systemctl restart pnetlab-ksm.service >/dev/null 2>&1 || true
         systemctl restart pnetlab-ksm-idle.service >/dev/null 2>&1 || true
-        log_ok "Restored steady-state 8.4.1 baseline in /etc/default/pnetlab-ksm (2000/20ms)."
+        log_ok "Restored steady-state 8.4.x baseline in /etc/default/pnetlab-ksm (2000/20ms)."
     fi
 fi
 
@@ -491,7 +491,7 @@ if [ "$KSM_LIVE_OK" -eq 0 ]; then
         systemctl restart pnetlab-ksm-idle.service >/dev/null 2>&1 || true
     fi
 else
-    log_ok "Upstream 8.4.1 static KSM + use_zero_pages=1 + pnet-ksm-burst active."
+    log_ok "Upstream 8.4.x static KSM + use_zero_pages=1 + pnet-ksm-burst active."
 fi
 
 # ----------------------------------------------------------------------------
@@ -630,12 +630,12 @@ fi
 
 if [ -f /etc/systemd/system/pnet-cpu-governor.service ] || [ -f /usr/local/bin/pnet-cpu-governor.py ]; then
     if [ "$IS_DRYRUN" -eq 1 ]; then
-        log_drift "Legacy pnet-cpu-governor service present (8.4.1 uses native pnetlab-execd qemu-cpu)"
+        log_drift "Legacy pnet-cpu-governor service present (8.4.x uses native pnetlab-execd qemu-cpu)"
     else
         systemctl disable --now pnet-cpu-governor.service >/dev/null 2>&1 || true
         rm -f /etc/systemd/system/pnet-cpu-governor.service /usr/local/bin/pnet-cpu-governor.py
         SYSTEMD_RELOAD=1
-        log_ok "Removed legacy pnet-cpu-governor; using native 8.4.1 pnetlab-execd CPU management."
+        log_ok "Removed legacy pnet-cpu-governor; using native 8.4.x pnetlab-execd CPU management."
     fi
 fi
 if [ "$IS_DRYRUN" -eq 0 ] && [ "$SYSTEMD_RELOAD" -eq 1 ]; then
@@ -798,7 +798,7 @@ if [ -f /etc/systemd/system/pnet-cluster-health.service ] || [ -f /usr/local/bin
         systemctl unmask pnet-cluster-health.service >/dev/null 2>&1 || true
         rm -f /etc/systemd/system/pnet-cluster-health.service /usr/local/bin/pnet-cluster-health.py
         systemctl daemon-reload >/dev/null 2>&1 || true
-        log_ok "Removed optional pnet-cluster-health.service (using native 8.4.1 cluster status checks)."
+        log_ok "Removed optional pnet-cluster-health.service (using native 8.4.x cluster status checks)."
     fi
 fi
 
@@ -868,7 +868,7 @@ fi
 # ----------------------------------------------------------------------------
 log_info "[10/10] Installing Persistent Post-Upgrade Self-Healing (Solution 1)..."
 
-# Solution 1: Sync Azam-Patches -> /usr/local/lib/pnet-azam-patches & wire APT + systemd.path self-heal
+# Solution 1: Sync Azam/Patches -> /usr/local/lib/pnet-azam-patches & wire APT + systemd.path self-heal
 SELFHEAL_STAGE="/usr/local/lib/pnet-azam-patches"
 SRC_REAL="$(readlink -f "$SCRIPT_DIR" 2>/dev/null || echo "$SCRIPT_DIR")"
 DST_REAL="$(readlink -f "$SELFHEAL_STAGE" 2>/dev/null || echo "$SELFHEAL_STAGE")"
@@ -922,7 +922,7 @@ PYSYNC
     if [ "$SYNC_RC" = "would_update" ]; then
         log_drift "$SELFHEAL_STAGE is missing or out of sync with $SCRIPT_DIR"
     elif [ "$SYNC_RC" = "updated" ]; then
-        log_ok "Synced Azam-Patches bundle into $SELFHEAL_STAGE."
+        log_ok "Synced Azam/Patches bundle into $SELFHEAL_STAGE."
     fi
 fi
 

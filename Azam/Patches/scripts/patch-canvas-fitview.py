@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Patch PNET-GO lab-shell island so Fit View ([ ]) truly centers the topology.
+"""Patch PNETLab 8.4.6 lab-shell island so Fit View ([ ]) truly centers the topology.
 
 Root causes fixed:
   1. Upstream bk() / W$() inflates padding along full canvas edges to avoid

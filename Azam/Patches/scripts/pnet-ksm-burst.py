@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-PNET-GO Temporary KSM Boot-Burst Controller
+PNETLab 8.4.6 Temporary KSM Boot-Burst Controller
 Temporarily elevates static KSM scanning (10000 pages / 10ms) and wakes ksmd
-immediately while QEMU VMs are booting, then restores upstream 8.4.1 quiet
+immediately while QEMU VMs are booting, then restores upstream 8.4.x quiet
 static settings (2000 pages / 20ms) once boot settles to prevent sustained
 ksmd CPU overhead on large topologies like NX-OSv9k.
 """

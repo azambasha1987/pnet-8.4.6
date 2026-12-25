@@ -228,9 +228,12 @@ async function boot() {
       const m = await import('/ext/main-ext/system-subnets.js?v=evepnet128');
       m.mountSystemSubnets();
     } else if (h.includes('network')) {
-      activeRoute = 'network';
-      const m = await import('/ext/main-ext/network-ipv6.js?v=evepnet128');
-      m.mountNetworkIPv6();
+      // GAP-07 (pnet0 IPv6) is native in PNETLab 8.4.6 (/api/network/ipv6); opt-in only for legacy override.
+      if (localStorage.getItem('eve_pnet_legacy_ipv6') === '1') {
+        activeRoute = 'network';
+        const m = await import('/ext/main-ext/network-ipv6.js?v=evepnet128');
+        m.mountNetworkIPv6();
+      }
     } else if (h.includes('devices')) {
       activeRoute = 'devices';
       const m = await import('/ext/main-ext/devices-docker-ext.js?v=evepnet128');

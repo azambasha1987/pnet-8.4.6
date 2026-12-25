@@ -1,4 +1,4 @@
-# Azam-Customization — 5 Eye-Friendly Dark Studio Skins
+# Azam/Customization — 5 Eye-Friendly Dark Studio Skins
 
 This folder is completely standalone and keeps PNetLab Go's 8 built-in themes **100% untouched**.
 When any stock theme is selected, `html[data-azam-skin]` is unset and none of the Studio CSS or DOM enhancements run.
@@ -26,17 +26,17 @@ When any stock theme is selected, `html[data-azam-skin]` is unset and none of th
 ## Installation, Verification & Rollback (on any PNetLab VM)
 
 ```bash
-# Install overlays, HTML head hooks, and APT post-upgrade survival hook
-python3 Azam-Customization/scripts/install-azam-skins.py --apply
+# Install overlays, HTML head hooks, stage bundle (/usr/local/lib/pnet-azam-customization), and APT post-upgrade survival hook
+python3 Azam/Customization/scripts/install-azam-skins.py --apply
 
-# Optional: set a default Studio skin for fresh/incognito browsers
-python3 Azam-Customization/scripts/install-azam-skins.py --apply --default-skin oceanic-jade
+# Optional: set and persist a default Studio skin for fresh/incognito browsers
+python3 Azam/Customization/scripts/install-azam-skins.py --apply --default-skin oceanic-jade
 
 # Verify installation without modifying files
-python3 Azam-Customization/scripts/install-azam-skins.py --check
+python3 Azam/Customization/scripts/install-azam-skins.py --check
 
-# Cleanly remove Azam-Customization hooks and files without touching stock PNetLab or Azam-Patches
-python3 Azam-Customization/scripts/install-azam-skins.py --rollback
+# Cleanly remove Azam/Customization hooks and files without touching stock PNetLab or Azam/Patches
+python3 Azam/Customization/scripts/install-azam-skins.py --rollback
 ```
 
 Users and admins can switch live between any of the 8 built-in themes and any of the 5 **Azam Studio Skins** in **Platform → System → Themes**.

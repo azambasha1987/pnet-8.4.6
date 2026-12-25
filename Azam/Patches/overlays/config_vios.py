@@ -16,7 +16,7 @@ import getopt, importlib.util, multiprocessing, os, pexpect, re, sys, time
 
 
 def _load_vios_helpers():
-    """Load shared IOSv normalization & CVAC helpers cleanly without duplication."""
+    """Load shared IOSv/IOSvL2 normalization & CVAC helpers cleanly without duplication."""
     here = os.path.dirname(os.path.abspath(__file__))
     for cand in (
         "/usr/local/bin/pnet-vios-config-normalize.py",
@@ -150,7 +150,7 @@ def node_login(handler):
             print('ERROR: error waiting for "Press RETURN to get started" prompt.')
             node_quit(handler)
             return False
-        handler.send('\r')
+        handler.sendline('\r\n')
         # The node is still settling right after first boot (interface-up
         # messages stream in) and the hostname may not be "Router", so wait
         # generously for ANY exec prompt instead of a literal "Router>".
@@ -224,6 +224,9 @@ def config_get(handler):
     config = re.sub('.*Using [0-9]+ out of [0-9]+ bytes\n', '', config, flags=re.DOTALL)    # Header
     config = re.sub('.*more system:running-config\n', '', config, flags=re.DOTALL)          # Header
     config = re.sub('!\nend.*', '!\nend\n', config, flags=re.DOTALL)                        # Footer
+    # Drop the IOSv evaluation banners (the vIOS and vIOSL2 images word them differently):
+    # they are image defaults, not user config, and an exported copy would bring them back
+    # on every re-import.
     # Drop IOSv evaluation banners and inject explicit `no shutdown` on active
     # Ethernet ports omitted by `more system:running-config`, so exported labs
     # stay self-contained across wipes.
@@ -231,16 +234,17 @@ def config_get(handler):
         config = _VIOS_HELPERS.strip_eval_banners(config)
         config = _VIOS_HELPERS.ensure_vios_no_shutdown(config)
     else:
-        config = re.sub(
-            r'^banner \w+ \^C\n.*?\^C\n',
-            lambda m: '' if re.search(r'strictly limited to use for evaluation|IOSv - Cisco Systems Confidential', m.group(0)) else m.group(0),
-            config, flags=re.DOTALL | re.MULTILINE,
-        )
+        config = re.sub(r'^banner \w+ \^C\n.*?\^C\n',
+                        lambda m: '' if re.search(r'strictly limited to use for evaluation|IOSv - Cisco Systems Confidential', m.group(0)) else m.group(0),
+                        config, flags=re.DOTALL | re.MULTILINE)
 
     return config
 
-
 def config_put(handler, filename=None):
+    # IOS logs CVAC-4-CONFIG_DONE once it has applied the config disk. A loaded host
+    # can log CONFIG_DONE well after PLATFORM-5-SIGNATURE_VERIFIED, so wait to full timeout,
+    # with fallback verification via _VIOS_HELPERS.
+    end = time.time() + timeout
     if _VIOS_HELPERS is not None:
         return _VIOS_HELPERS.verify_and_fallback_config_put(
             handler,
@@ -252,10 +256,19 @@ def config_put(handler, filename=None):
             normalize_vios=True,
         )
     try:
-        handler.expect(['CVAC-4-CONFIG_DONE', 'PLATFORM-5-SIGNATURE_VERIFIED', 'Would you like to enter the'], timeout)
-    except Exception:
+        i = handler.expect(['CVAC-4-CONFIG_DONE', 'PLATFORM-5-SIGNATURE_VERIFIED'], timeout)
+        if i == 1:
+            handler.expect('CVAC-4-CONFIG_DONE', timeout = max(end - time.time(), expctimeout))
+    except:
+        print('ERROR: the node did not report that it applied the startup config.')
         return False
     return True
+
+def unlock(filename):
+    # Remove the lock file
+    lock = '%s/.lock' %(os.path.dirname(filename))
+    if os.path.exists(lock):
+        os.remove(lock)
 
 def usage():
     print('Usage: %s <standard options>' %(sys.argv[0]));
@@ -279,6 +292,7 @@ def now():
 # export work under forkserver; the typo silently read the None global -> "cannot write
 # config to file" -> export failed (80060).
 def main(action, filename, port):
+    handler = None
     try:
         # Connect to the device
         tmp = conntimeout
@@ -321,12 +335,6 @@ def main(action, filename, port):
                 node_quit(handler)
                 sys.exit(1)
 
-            # Remove lock file
-            lock = '%s/.lock' %(os.path.dirname(filename))
-
-            if os.path.exists(lock):
-                os.remove(lock)
-
             # Mark as configured
             configured = '%s/.configured' %(os.path.dirname(filename))
             if not os.path.exists(configured):
@@ -340,8 +348,9 @@ def main(action, filename, port):
         print(type(e))  # the exception instance
         print(e.args)   # arguments stored in .args
         print(e)        # __str__ allows args to be printed directly,
-        node_quit(handler)
-        return False
+        if handler is not None:
+            node_quit(handler)
+        sys.exit(1)
 
 if __name__ == "__main__":
     action = None
@@ -417,13 +426,17 @@ if __name__ == "__main__":
         # Waiting for the child process to end
         time.sleep(1)
 
-    if p.is_alive():
-        # Timeout occurred
+    timedout = p.is_alive()
+    if timedout:
         print('ERROR: timeout occurred.')
         p.terminate()
-        sys.exit(127)
+        p.join(5)
 
-    if p.exitcode != 0:
+    if action == 'put':
+        # Configured or not, the node is not being configured any more
+        unlock(filename)
+
+    if timedout or p.exitcode != 0:
         sys.exit(127)
 
     sys.exit(0)

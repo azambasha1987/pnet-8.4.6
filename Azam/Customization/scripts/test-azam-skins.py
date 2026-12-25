@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test-azam-skins.py — Automated Dry & Live Chrome+Firefox Visual E2E for Azam-Customization.
+"""test-azam-skins.py — Automated Dry & Live Chrome+Firefox Visual E2E for Azam/Customization.
 
 Tests:
   --dry                         Tests install-azam-skins.py (--apply, --check, --rollback, surgical HTML preservation) in a temp rootfs.
@@ -307,7 +307,7 @@ class BrowserDriver:
 
 
 def run_dry():
-    print("=== Running Azam-Customization DRY Suite ===")
+    print("=== Running Azam/Customization DRY Suite ===")
     with tempfile.TemporaryDirectory() as tmp:
         for sub in (
             "opt/unetlab/html/login",
@@ -342,7 +342,14 @@ def run_dry():
         assert "pnetlab-native-panels-enhancements.js?v=azam-keep" in lab_html
         assert "pnetlab-azam-skins.css" in lab_html and "pnetlab-azam-skins.js" in lab_html
 
-        # 3. --rollback removes only Azam-Customization tags, keeps Azam-Patches untouched
+        # 3. Verify --default-skin persistence across a simulated APT hook --apply run
+        subprocess.run([sys.executable, INSTALLER, "--root", tmp, "--apply", "--default-skin", "oceanic-jade"], check=True)
+        subprocess.run([sys.executable, INSTALLER, "--root", tmp, "--apply"], check=True)
+        subprocess.run([sys.executable, INSTALLER, "--root", tmp, "--check"], check=True)
+        login_html = open(os.path.join(tmp, "opt/unetlab/html/login/index.html"), "r", encoding="utf-8").read()
+        assert '<meta name="azam-default-skin" content="oceanic-jade">' in login_html, "Default skin meta not persisted!"
+
+        # 4. --rollback removes only Azam/Customization tags, keeps Azam/Patches untouched
         subprocess.run([sys.executable, INSTALLER, "--root", tmp, "--rollback"], check=True)
         lab_after = open(os.path.join(tmp, "opt/unetlab/html/themes/default/index.html"), "r", encoding="utf-8").read()
         assert "pnetlab-native-panels-enhancements.js?v=azam-keep" in lab_after
@@ -546,7 +553,7 @@ def run_live(base_url, user, pw, out_dir):
 
 
 def main():
-    p = argparse.ArgumentParser(description="Azam-Customization Dry & Live Browser Test Runner")
+    p = argparse.ArgumentParser(description="Azam/Customization Dry & Live Browser Test Runner")
     p.add_argument("--dry", action="store_true", help="Run offline installer/check/rollback tests")
     p.add_argument("--live", default="", help="Base HTTPS URL of live PNetLab appliance")
     p.add_argument("--user", default="admin")

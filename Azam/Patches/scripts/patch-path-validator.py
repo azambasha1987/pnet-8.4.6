@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""patch-path-validator.py — PNetLab 8.4.1+ Path Validation Patch (Dots, Ampersands, Symbols Support).
-Maintained in Azam-Patches/scripts/ for personal lab environments.
+"""patch-path-validator.py — PNetLab 8.4.x Path Validation Patch (Dots, Ampersands, Symbols Support).
+Maintained in Azam/Patches/scripts/ for personal lab environments.
 
 Usage:
   python3 patch-path-validator.py [binary]            # Apply patch
@@ -18,7 +18,7 @@ TARGET_BINARY = "/usr/sbin/pnetlab-webd"
 BACKUP_BINARY = "/usr/sbin/pnetlab-webd.backup-path-validator"
 LEGACY_BACKUP = "/usr/sbin/pnetlab-webd.backup-rule8"
 
-# Equal-length (old_hex, new_hex) replacements for 8.4.1+ pnetlab/go/internal/labname regexes.
+# Equal-length (old_hex, new_hex) replacements for 8.4.x pnetlab/go/internal/labname regexes.
 PATCHES = [
     {
         "name": "labname.NewFolder (New Folder Name Validator)",

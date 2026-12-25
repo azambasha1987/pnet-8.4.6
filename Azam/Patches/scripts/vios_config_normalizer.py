@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Shared IOSv (vios) Startup/Running Config Normalizer & Console Provisioning Helpers
-Maintained in Azam-Patches/ for PNET-GO.
+Maintained in Azam/Patches/ for PNETLab 8.4.6.
 
 Cisco IOSv (vios) asymmetrically omits `no shutdown` from `show running-config` /
 `more system:running-config` for active Ethernet interfaces, yet cold-boots every

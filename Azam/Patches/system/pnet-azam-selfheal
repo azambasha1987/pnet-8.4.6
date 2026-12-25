@@ -88,7 +88,7 @@ _file_sha() {
 _pkg_fingerprint() {
     local pkgs
     pkgs="$(dpkg-query -W -f='${Package}=${Version}|${db:Status-Abbrev}\n' \
-        pnetlab-go pnetlab-go-docker pnetlab-go-bridge-dkms qemu-system-x86 tcpdump ifupdown lvm2 apport 2>/dev/null || true)"
+        pnetlab-go pnetlab-go-docker qemu-system-x86 tcpdump ifupdown lvm2 apport 2>/dev/null || true)"
     local pnet_ver webd_hash idx_sig thm_idx_sig labshell_sig ovf_sig sj_sig lvm_sig apport_sig pam_sig role_sig cdisk_sig cvios_sig cviosl2_sig casav_sig cvtedge_sig cc8kcm_sig ccsr_sig cc9kv_sig vnorm_sig san_sig satorp_sig isefix_sig ise_yml_sig sdwan_yml_sig wlc_wifi_yml_sig ksm_sig cfgscripts_sig imgsync_sig dev_yml_sig iolnv_sig
     pnet_ver="$(dpkg-query -W -f='${Version}' pnetlab-go 2>/dev/null || echo 'none')"
     webd_hash="$(_file_sha /usr/sbin/pnetlab-webd)"

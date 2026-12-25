@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """patch-export-limits.py — PNetLab Workspace Archive Export & Import Limits Expansion.
-Maintained in Azam-Patches/scripts/ for personal lab environments.
+Maintained in Azam/Patches/scripts/ for personal lab environments.
 
 Purpose:
   Eliminates Error 80074: "Cannot ZIP folder (80074)" by inspecting x86-64 ELF

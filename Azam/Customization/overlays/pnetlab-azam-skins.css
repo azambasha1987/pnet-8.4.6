@@ -1,5 +1,5 @@
 /* ============================================================================
-   Azam-Customization — 5 Eye-Friendly Dark Studio Skins (S1–S5)
+   Azam/Customization — 5 Eye-Friendly Dark Studio Skins (S1–S5)
    Architecture: Option B (Animated Login Halo + Static High-Speed Workspace)
    - Strict isolation: all skin overrides live under html[data-azam-skin="..."].
      When any of PNetLab's 8 built-in themes is active, data-azam-skin is unset
@@ -668,6 +668,7 @@ html[data-azam-skin][data-azam-skin][data-azam-skin]:not(.azam-off) {
   --pnq-fg-dim: var(--azam-text-dim);
   --pnq-accent: var(--azam-accent-2);
   --pnq-accent-soft: rgba(var(--azam-accent-rgb), 0.18);
+  --pnq-danger-fg: #ff8a80;
 
   --ep-surface: var(--azam-surface);
   --ep-surface-nested: var(--azam-surface-2);

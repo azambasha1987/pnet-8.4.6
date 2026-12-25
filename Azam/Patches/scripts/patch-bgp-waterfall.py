@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """patch-bgp-waterfall.py — Universal BGP Best-Path Finder Fixes & Enhancements for Any PNetLab VM.
-Maintained in Azam-Patches/scripts/ (supports --dry-run, --check, --rollback, --root <dir>).
+Maintained in Azam/Patches/scripts/ (supports --dry-run, --check, --rollback, --root <dir>).
 
 Universal Fixes (Any Theme, Any Layout, Dark & Light, Standalone or Clustered, Future .deb Releases):
   1. BW-BUG-01: Dual-stack IPv6 prefixes & IPv6 next-hops in pnet_bgpparse.py (Stage 1 & Stage 2)

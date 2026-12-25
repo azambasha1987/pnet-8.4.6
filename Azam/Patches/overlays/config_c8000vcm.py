@@ -20,7 +20,7 @@
 # @link http://www.eve-ng.net/
 # @version 20181203
 
-import getopt, multiprocessing, os, pexpect, re, sys, time
+import getopt, multiprocessing, os, pexpect, re, stat, sys, time
 
 username = 'eveconfigscraper'
 password = 'eveconfigscraper'
@@ -160,60 +160,29 @@ def node_quit(handler):
         handler.sendline('exit\n')
     handler.close()
 
-def cacert_check(handler):
-    while True:
-        try:
-            handler.expect('#', timeout = 0.1)
-        except:
-            break
+# The root CA for the Day 0 bootstrap. Older code read with expect('#') and kept whatever came
+# before the prompt, so a read that caught only the prompt stored the hostname as the CA. Now the
+# output is read up to the learned prompt and only PEM certificate blocks are kept. Sources, in
+# order: the file the SD-WAN software installs (viptela is the SD-WAN code's original name; the
+# IOS XE SD-WAN image keeps that path), then the documented show command.
+CA_SOURCES = ['more flash:sdwan/usr/share/viptela/root-ca.crt',
+              'show sdwan certificate root-ca-cert']
+PEM = re.compile(r'-----BEGIN CERTIFICATE-----\n.*?\n-----END CERTIFICATE-----', re.DOTALL)
 
-    handler.sendline('more flash:sdwan/usr/share/viptela/root-ca.crt')
-    try:
-        handler.expect('#', timeout = longtimeout)
-    except:
-        handler.sendline('')
-        try:
-            handler.expect('#', timeout = longtimeout)
-        except:
-            print('ERROR: error waiting for "#" prompt.')
-            node_quit(handler)
-            return False
-    rootChainOutput = handler.before.decode()
-    if len(rootChainOutput) > 2000:
-        return False
-    else:
-        return True
+def pem_blocks(text):
+    text = text.replace('\r', '')
+    blocks = []
+    for m in PEM.finditer(text):
+        lines = [l.strip() for l in m.group(0).split('\n')]
+        body = lines[1:-1]
+        # a certificate body is base64 only: a syslog line or prompt inside it is not a certificate
+        if body and all(re.fullmatch(r'[A-Za-z0-9+/=]+', l) for l in body):
+            blocks.append('\n'.join([lines[0]] + body + [lines[-1]]))
+    return blocks
 
-def cacert_get(handler):
-    while True:
-        try:
-            handler.expect('#', timeout = 0.1)
-        except:
-            break
-
-    handler.sendline('more flash:sdwan/usr/share/viptela/root-ca.crt')
-    try:
-        handler.expect('#', timeout = longtimeout)
-    except:
-        print('ERROR: error waiting for "#" prompt.')
-        node_quit(handler)
-        return False
-    cacert = handler.before.decode()
-
-    cacert = re.sub('\r', '', cacert, flags=re.DOTALL)
-    cacert = re.sub('.*more flash:sdwan/usr/share/viptela/root-ca.crt\n', '', cacert, flags=re.DOTALL)
-    cacert = re.sub(r'\n\*.{20,22}%SEC_LOGIN-5-LOGIN_SUCCESS.*?\n', '', cacert, flags=re.DOTALL)
-    cacert = re.sub('\n(?!.*\n).*', '', cacert, flags=re.DOTALL)
-
-    return cacert
-
-def config_get(handler):
-    while True:
-        try:
-            handler.expect('#', timeout = 0.1)
-        except:
-            break
-
+def cacert_read(handler):
+    # the CA certificates as a list of PEM blocks ([] when none can be read), False when the console failed
+    drain(handler)
     handler.sendline('terminal length 0')
     try:
         handler.expect('#', timeout = expctimeout)
@@ -221,45 +190,157 @@ def config_get(handler):
         print('ERROR: error waiting for "#" prompt.')
         node_quit(handler)
         return False
-
-    handler.sendline('show sdwan running-config')
-    config = ''
-    while True:
+    prompt = prompt_of(handler.before.decode())
+    for command in CA_SOURCES:
+        handler.sendline(command)
         try:
-            k = handler.expect(['--More--', '#'], timeout = longtimeout)
+            handler.expect_exact('\n' + prompt, timeout = longtimeout)
         except:
-            print('ERROR: error waiting for "#" prompt.')
+            print('ERROR: error waiting for the "%s" prompt.' %(prompt))
             node_quit(handler)
             return False
-        config += handler.before.decode()
-        if k == 0:
-            handler.send(' ')
-        else:
-            break
+        blocks = pem_blocks(clean_output(handler.before.decode(), command))
+        if blocks:
+            return blocks
+    return []
 
-    config = re.sub('\x08', '', config, flags=re.DOTALL)
-    config = re.sub(' *--More-- *', '', config, flags=re.DOTALL)
-    config = re.sub('\r', '', config, flags=re.DOTALL)
-    config = re.sub('.*show sdwan running-config\n', '', config, flags=re.DOTALL)
-    config = re.sub(r'\n\*.{20,22}%SEC_LOGIN-5-LOGIN_SUCCESS.*?\n', '', config, flags=re.DOTALL)
-    config = re.sub('\n(?!.*\n).*', '', config, flags=re.DOTALL)
+def day0_bootstrap(config, certs):
+    # the cloud-init MIME bootstrap: vinitparam stays placeholders (owner ruling Q13.3); the root CA
+    # read from the device goes into ca-certs, one entry per certificate; the config is the boothook
+    cablock = ''
+    if certs:
+        cablock = 'ca-certs:\n  trusted:\n'
+        for cert in certs:
+            cablock += '  - |\n' + ''.join((4 * ' ') + l + '\n' for l in cert.split('\n'))
+        cablock += '  remove-defaults: false\n'
+    config = '\n'.join([(2 * ' ') + line for line in config.split('\n')])
+    return ('Content-Type: multipart/mixed; boundary="==============u7fnxr6d=============="\n'
+            'MIME-Version: 1.0\n'
+            '--==============u7fnxr6d==============\n'
+            '#cloud-config\n'
+            'vinitparam:\n'
+            ' - uuid : C8K-00000000-0000-0000-0000-000000000000\n'
+            ' - otp : 00000000000000000000000000000000\n'
+            ' - vbond : 203.0.113.1\n'
+            ' - org : eve-lab\n'
+            ' - rcc : true\n'
+            + cablock +
+            '--==============u7fnxr6d==============\n'
+            '#cloud-boothook\n'
+            + config + '\n'
+            '--==============u7fnxr6d==============--')
 
-    return config
+def config_get(handler):
+    # Day 0: `show sdwan running-config` (pager off, up to the learned prompt, syslog lines
+    # dropped); the bootstrap indents every line, so no trailing newline
+    config = sdwan_get(handler)
+    if config in [False, None]:
+        return config
+    return config.rstrip('\n')
 
 def config_put(handler):
     try:
-        i = handler.expect(['%IOSXE-5-PLATFORM: R0/0: vip-bootstrap: All daemons up',
-           '%IOSXE-3-PLATFORM: R0/0: vip-bootstrap: Error extracting config'], timeout * 8)
+        # 17.x: "%IOSXE-5-PLATFORM: R0/0: vip-bootstrap: All daemons up"; newer images:
+        # "%SDWAN_BOOTSTRAP-5-SYSTEM_READY: R0/0: vip-confd-startup: All daemons up"
+        i = handler.expect([r'%[A-Z_]+-\d-[A-Z_]+: R0/0: vip-[a-z-]+: All daemons up',
+           r'%[A-Z_]+-\d-[A-Z_]+: R0/0: vip-[a-z-]+: Error extracting config'], timeout * 8)
     except:
         return False
     return i == 0
+
+# Day 0 reads the SD-WAN config with the pager off up to the prompt learned after login.
+# There is no running config export or push for the C8000v (owner ruling Q14, 2026-12-11):
+# Day 0 (root CA + SD-WAN config) brings a wiped node back.
+
+# a syslog line; the timestamp may carry the year (service timestamps ... year):
+# "*Dec 11 2026 08:20:55.858: %SEC_LOGIN-5-LOGIN_SUCCESS: ..."
+STAMP = r'\*?[A-Z][a-z]{2}\s+\d+(\s+\d{4})?\s+\d+:\d+:\d+(\.\d+)?( [A-Z]{2,5})?: %'
+SYSLOG = re.compile('^' + STAMP)
+# the login message is printed while the first output is on its way and can run into it
+# with no line break ("... Fri Dec 11 2026system"): it is cut out wherever it sits
+LOGIN_MSG = re.compile(STAMP + r'SEC_LOGIN-5-LOGIN_SUCCESS: Login Success( \[[^\]\n]*\])*'
+                       r' at \d+:\d+:\d+ \S+ [A-Z][a-z]{2} [A-Z][a-z]{2} +\d+ \d{4}')
+
+def prompt_of(before):
+    # the prompt is the last line before "#": "terminal length 0\r\nRouter" -> "Router#"
+    line = before.replace('\r', '').split('\n')[-1].strip()
+    return line + '#'
+
+def clean_output(raw, command):
+    # drop the echoed command (and what came before it), syslog lines and the blank tail
+    text = LOGIN_MSG.sub('', raw.replace('\r', ''))
+    lines = text.split('\n')
+    for i, line in enumerate(lines):
+        if line.strip().endswith(command):
+            lines = lines[i + 1:]
+            break
+    lines = [l for l in lines if not SYSLOG.match(l)]
+    while lines and lines[-1].strip() == '':
+        lines.pop()
+    while lines and lines[0].strip() == '':
+        lines.pop(0)
+    if not lines:
+        return ''
+    return '\n'.join(lines) + '\n'
+
+def drain(handler):
+    while True:
+        try:
+            handler.expect('#', timeout = 0.1)
+        except:
+            break
+
+def show_prompt(handler):
+    # pager off; the prompt learned from the answer, or False
+    drain(handler)
+    handler.sendline('terminal length 0')
+    try:
+        handler.expect('#', timeout = expctimeout)
+    except:
+        print('ERROR: error waiting for "#" prompt.')
+        node_quit(handler)
+        return False
+    return prompt_of(handler.before.decode())
+
+def show_read(handler, prompt, command):
+    handler.sendline(command)
+    try:
+        handler.expect_exact('\n' + prompt, timeout = longtimeout)
+    except:
+        print('ERROR: error waiting for the "%s" prompt.' %(prompt))
+        node_quit(handler)
+        return False
+    return clean_output(handler.before.decode(), command)
+
+def strip_preamble(config):
+    # IOS XE prints its own '% ...' messages (e.g. '% Error using the collection', 0-3 times
+    # per run) between the command echo and the config. Drop them, and blank lines, only
+    # before the first config line: '%' lines in the body (banners) are config.
+    lines = config.split('\n')
+    i = 0
+    while i < len(lines) and (lines[i].strip() == '' or lines[i].lstrip().startswith('%')):
+        i += 1
+    return '\n'.join(lines[i:])
+
+def sdwan_get(handler):
+    prompt = show_prompt(handler)
+    if prompt is False:
+        return False
+    config = show_read(handler, prompt, 'show sdwan running-config')
+    if config is False:
+        return False
+    config = strip_preamble(config)
+    if config == '':
+        print('ERROR: the running config is empty.')
+        return False
+    return config
 
 def usage():
     print('Usage: %s <standard options>' %(sys.argv[0]))
     print('Standard Options:')
     print('-a <s>    *Action can be:')
     print('           - get: get the startup-configuration and push it to a file')
-    print('           - put: put the file as startup-configuration')
+    print('           - put: wait for the Day 0 bootstrap to finish')
     print('-f <s>    *File')
     print('-p <n>    *Console port')
     print('-t <n>     Timeout (default = %i)' %(timeout))
@@ -294,38 +375,14 @@ def main(action, filename, port):
                 print('ERROR: failed to retrieve config.')
                 node_quit(handler)
                 sys.exit(1)
-            if cacert_check(handler) == True:
-                cacert = cacert_get(handler)
-                if cacert in [False, None]:
-                    print('ERROR: failed to retrieve config.')
-                    node_quit(handler)
-                    sys.exit(1)
-
-                bootstrapTemplate = ('Content-Type: multipart/mixed; boundary="==============u7fnxr6d=============="\n'
-                                     'MIME-Version: 1.0\n'
-                                     '--==============u7fnxr6d==============\n'
-                                     '#cloud-config\n'
-                                     'vinitparam:\n'
-                                     ' - uuid : C8K-00000000-0000-0000-0000-000000000000\n'
-                                     ' - otp : 00000000000000000000000000000000\n'
-                                     ' - vbond : 203.0.113.1\n'
-                                     ' - org : eve-lab\n'
-                                     ' - rcc : true\n'
-                                     'ca-certs:\n'
-                                     '  trusted:\n'
-                                     '  - |\n'
-                                     '{cacert}\n'
-                                     '  remove-defaults: false\n'
-                                     '--==============u7fnxr6d==============\n'
-                                     '#cloud-boothook\n'
-                                     '{config}\n'
-                                     '--==============u7fnxr6d==============--')
-
-                cacert = '\n'.join([(4 * ' ') + line for line in cacert.split('\n')])
-                config = '\n'.join([(2 * ' ') + line for line in config.split('\n')])
-                outConfig = bootstrapTemplate.format(config=config, cacert=cacert)
-            else:
-                outConfig = config
+            certs = cacert_read(handler)
+            if certs is False:
+                print('ERROR: failed to retrieve the root CA.')
+                node_quit(handler)
+                sys.exit(1)
+            if not certs:
+                print('WARNING: no root CA found on the device; the bootstrap has no ca-certs block.')
+            outConfig = day0_bootstrap(config, certs)
 
             try:
                 fd = open(filename, 'a')
@@ -415,15 +472,6 @@ if __name__ == "__main__":
         usage()
         print('ERROR: source file does not already exist.')
         sys.exit(1)
-    if action == 'put':
-        try:
-            fd = open(filename, 'r')
-            config = fd.read()
-            fd.close()
-        except:
-            usage()
-            print('ERROR: cannot read from file.')
-            sys.exit(1)
 
     end_before = now() + timeout * 10000
     p = multiprocessing.get_context("fork").Process(target=main, name="Main", args=(action, filename, port))

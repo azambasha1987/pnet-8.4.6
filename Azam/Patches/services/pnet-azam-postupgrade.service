@@ -1,5 +1,5 @@
 [Unit]
-Description=PNET-GO Self-Healing Post-Upgrade Hardening Service
+Description=PNETLab 8.4.6 Self-Healing Post-Upgrade Hardening Service
 After=local-fs.target network-online.target
 
 [Service]

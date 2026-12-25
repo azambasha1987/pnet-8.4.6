@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """patch-protocol-inspector.py — Universal Protocol Inspector Fixes & Enhancements for Any PNetLab VM.
-Maintained in Azam-Patches/scripts/ (supports --dry-run, --check, --rollback, --root <dir>).
+Maintained in Azam/Patches/scripts/ (supports --dry-run, --check, --rollback, --root <dir>).
 
 Universal Fixes (Any Theme, Any Layout, Standalone or Clustered, Future .deb Releases):
   1. Fix toolbar clipping hiding Pause/Clear/Ghost/Close(x) on .pi-modal (PI-BUG-01)

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """patch-topology-overlays.py — Universal Topology Overlays Fixes & Enhancements for Any PNetLab VM.
-Maintained in Azam-Patches/scripts/ (supports --dry-run, --check, --rollback, --root <dir>).
+Maintained in Azam/Patches/scripts/ (supports --dry-run, --check, --rollback, --root <dir>).
 
 Universal Fixes (Any Theme, Any Layout, Dark & Light, Standalone or Clustered, Future .deb Releases):
   1. OV-BUG-01: Clear .pnq-ov-panel header & Close(x) button below top-right Undo/Notifications (top >= 58px)
@@ -91,7 +91,7 @@ def patch_lab_shell(root="/", dry_run=False, check_mode=False):
         r"(\.pnq-ov-panel\.[A-Za-z0-9_-]+\s*\{\s*position:absolute;\s*top:)12px;(right:12px;\s*width:300px;\s*max-height:calc\(100%\s*-\s*)24px(\);)"
     )
     zi_re = re.compile(
-        r"function\s+(?P<zi>[A-Za-z_$][\w$]*)\(\)\{h\((?P<st>[A-Za-z_$][\w$]*),!n\((?P=st)\)\),n\((?P=st)\)\?n\((?P<ka>[A-Za-z_$][\w$]*)\)\.length\|\|(?P<gi>[A-Za-z_$][\w$]*)\(\):"
+        r"function\s+(?P<zi>[A-Za-z_$][\w$]*)\(\)\{(?P<set>[A-Za-z_$][\w$]*)\((?P<st>[A-Za-z_$][\w$]*),!(?P<get>[A-Za-z_$][\w$]*)\((?P=st)\)\),(?P=get)\((?P=st)\)\?(?P=get)\((?P<ka>[A-Za-z_$][\w$]*)\)\.length\|\|(?P<gi>[A-Za-z_$][\w$]*)\(\):"
     )
 
     all_ok = True
@@ -126,7 +126,7 @@ def patch_lab_shell(root="/", dry_run=False, check_mode=False):
                 all_ok = False
                 continue
             new_content = zi_re.sub(
-                lambda m: f"function {m.group('zi')}(){{h({m.group('st')},!n({m.group('st')})),{JS_FRESH_MARKER}n({m.group('st')})?{m.group('gi')}():",
+                lambda m: f"function {m.group('zi')}(){{{m.group('set')}({m.group('st')},!{m.group('get')}({m.group('st')})),{JS_FRESH_MARKER}{m.group('get')}({m.group('st')})?{m.group('gi')}():",
                 new_content,
                 count=1,
             )

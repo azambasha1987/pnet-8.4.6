@@ -19,8 +19,6 @@ password = 'cisco'
 secret = ''
 conntimeout = 3     # Maximum time for console connection
 expctimeout = 10    # Maximum time for each short expect
-longtimeout = 30    # Maximum time for each long expect
-timeout = 60        # Maximum run time (conntimeout is included)
 
 def _try_enable_secret(handler):
     candidates = []
@@ -44,11 +42,12 @@ def _try_enable_secret(handler):
             if k == 0:
                 return True
             if k == 1:
-                # Fresh ASAv 9.24+ prompts Repeat Password on initial enable setup
                 handler.sendline(cand)
                 continue
             break
     return False
+longtimeout = 30    # Maximum time for each long expect
+timeout = 60        # Maximum run time (conntimeout is included)
 
 def node_login(handler):
     # Send an empty line, and wait for the login prompt
@@ -88,6 +87,7 @@ def node_login(handler):
             return False
 
         if j == 0:
+            # Secret password required
             if not _try_enable_secret(handler):
                 print('ERROR: error waiting for "#" prompt.')
                 node_quit(handler)
@@ -120,6 +120,7 @@ def node_login(handler):
             node_quit(handler)
             return False
         if j == 0:
+            # Need do provide secret
             if not _try_enable_secret(handler):
                 print('ERROR: error waiting for "#" prompt.')
                 node_quit(handler)
@@ -165,6 +166,7 @@ def node_firstlogin(handler):
             node_quit(handler)
             return False
         if j == 0:
+            # Need do provide secret
             if not _try_enable_secret(handler):
                 print('ERROR: error waiting for "#" prompt.')
                 node_quit(handler)
@@ -221,63 +223,71 @@ def config_get(handler):
 
     return config
 
-def config_put(handler, cfg_text=None):
-    lines = []
-    target_host = None
-    if cfg_text:
-        for raw in cfg_text.splitlines():
-            s = raw.strip()
-            if not s or s.startswith('!') or s.startswith('ASA Version'):
-                continue
-            if s.startswith('hostname ') and len(s.split()) >= 2:
-                target_host = s.split()[1]
-            lines.append(s)
+quiet = 90          # Console silence after the system starts that counts as booted
+step = 5            # Seconds between checks for console output
 
-    if not lines:
+def config_put(handler):
+    # The ASAv reads its day0 config on the boot after its first one: the first boot prints
+    # "Initial bootup detected", sets up the disk and reboots. A stop before that boot is over
+    # must leave the node unconfigured, so the next start attaches the config disk again.
+    # The node counts as configured once a boot without that line reaches the CLI. An image
+    # whose system console is on VGA goes silent once the system starts; that silence (no
+    # output at all, the console still connected) counts as well.
+    end = time.time() + timeout
+    first = False       # this boot is a first boot
+    system = False      # this boot has started the system
+    initial = False     # "Initial bootup detected" seen since the last system start
+    heard = time.time() # last time the console printed anything
+    size = -1           # unmatched console output at the last check
+    while True:
+        left = end - time.time()
+        if left <= 0:
+            break
         try:
-            handler.expect('>', timeout)
-        except Exception:
-            return False
-        return True
-
-    if not node_login(handler):
-        return False
-
-    if target_host:
-        handler.sendline('')
-        try:
-            handler.expect('#', timeout=expctimeout)
-            if target_host in handler.before.decode(errors='ignore'):
+            i = handler.expect([
+                'Initial bootup detected',
+                'Booting',
+                'IO memory blocks requested',
+                r"Type help or '\?' for a list of available commands",
+                r'[\r\n][\w.-]+> ',
+                pexpect.TIMEOUT], timeout = min(left, step))
+        except:
+            break
+        now = time.time()
+        if i != 5:
+            heard = now
+        if i == 0:
+            first = True
+            initial = True
+        elif i == 1:
+            first = False
+            system = False
+            initial = False
+        elif i == 2:
+            if system:
+                # a second system start with no boot line in between: a new boot, which is a
+                # first boot only if it said so
+                first = initial
+            system = True
+            initial = False
+        elif i in (3, 4):
+            if system and not first:
                 return True
-        except Exception:
-            pass
+        else:
+            n = len(getattr(handler, 'buffer', '') or '')
+            if n != size:
+                size = n
+                heard = now
+            elif system and not first and now - heard >= quiet and handler.isalive():
+                return True
+    print('ERROR: the node did not finish the boot that reads its day0 config.')
+    return False
 
-    handler.sendline('configure terminal')
-    try:
-        handler.expect(r'\(config\)#', timeout=expctimeout)
-    except Exception:
-        return False
-
-    for line in lines:
-        if line == 'end':
-            continue
-        handler.sendline(line)
-        try:
-            k = handler.expect([r'\[confirm\]', r'\(config[^\)]*\)#', r'#'], timeout=expctimeout)
-            if k == 0:
-                handler.sendline('')
-                handler.expect([r'\(config[^\)]*\)#', r'#'], timeout=expctimeout)
-        except Exception:
-            return False
-
-    handler.sendline('end')
-    try:
-        handler.expect('#', timeout=expctimeout)
-        handler.sendline('write memory')
-        handler.expect([r'\[OK\]', '#'], timeout=longtimeout)
-    except Exception:
-        return False
-    return True
+def unlock(filename):
+    # Remove the lock file
+    lock = '%s/.lock' %(os.path.dirname(filename))
+    if os.path.exists(lock):
+        os.remove(lock)
 
 def usage():
     print('Usage: %s <standard options>' %(sys.argv[0]));
@@ -299,6 +309,7 @@ def now():
 # NOT inherit globals set in __main__, so the module global 'filename' is None there.
 # Use the passed-in argument instead (correct under fork/forkserver/spawn).
 def main(action, filename, port):
+    handler = None
     try:
         # Connect to the device
         tmp = conntimeout
@@ -337,19 +348,11 @@ def main(action, filename, port):
                 node_quit(handler)
                 sys.exit(1)
         elif action == 'put':
-            with open(filename, 'r', encoding='utf-8', errors='ignore') as fd:
-                cfg_text = fd.read()
-            rc = config_put(handler, cfg_text)
+            rc = config_put(handler)
             if rc != True:
                 print('ERROR: failed to push config.')
                 node_quit(handler)
                 sys.exit(1)
-
-            # Remove lock file
-            lock = '%s/.lock' %(os.path.dirname(filename))
-
-            if os.path.exists(lock):
-                os.remove(lock)
 
             # Mark as configured
             configured = '%s/.configured' %(os.path.dirname(filename))
@@ -364,8 +367,9 @@ def main(action, filename, port):
         print(type(e))  # the exception instance
         print(e.args)   # arguments stored in .args
         print(e)        # __str__ allows args to be printed directly,
-        node_quit(handler)
-        return False
+        if handler is not None:
+            node_quit(handler)
+        sys.exit(1)
 
 if __name__ == "__main__":
     action = None
@@ -441,13 +445,17 @@ if __name__ == "__main__":
         # Waiting for the child process to end
         time.sleep(1)
 
-    if p.is_alive():
-        # Timeout occurred
+    timedout = p.is_alive()
+    if timedout:
         print('ERROR: timeout occurred.')
         p.terminate()
-        sys.exit(127)
+        p.join(5)
 
-    if p.exitcode != 0:
+    if action == 'put':
+        # Configured or not, the node is not being configured any more
+        unlock(filename)
+
+    if timedout or p.exitcode != 0:
         sys.exit(127)
 
     sys.exit(0)

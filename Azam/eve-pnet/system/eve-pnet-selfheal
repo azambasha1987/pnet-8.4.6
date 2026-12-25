@@ -4,7 +4,7 @@ APPLIER="/usr/local/lib/eve-pnet/apply-eve-pnet.sh"
 if [ ! -f "$APPLIER" ]; then
     exit 0
 fi
-if [ -f /etc/eve-pnet/satellite.mode ]; then
+if [ -f /etc/eve-pnet/satellite.mode ] || grep -qiE '^[[:space:]]*role[[:space:]]*=[[:space:]]*satellite\b' /etc/pnetlab/role.conf 2>/dev/null; then
     exec bash "$APPLIER" --satellite --reconcile
 fi
 exec bash "$APPLIER" --reconcile

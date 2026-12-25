@@ -11,9 +11,12 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+if [ -d "$SCRIPT_DIR/../../pnetlab-debs" ] || ls "$SCRIPT_DIR"/../../install-pnetlab-*-resolute.sh >/dev/null 2>&1; then
+    ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+fi
 
 echo "================================================================="
-echo "  PNET-GO Upstream-Compatible Hotfix & Patch Manager (Linux)"
+echo "  PNETLab 8.4.6 Upstream-Compatible Hotfix & Patch Manager (Linux)"
 echo "  Root Directory: $ROOT_DIR"
 echo "================================================================="
 

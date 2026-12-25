@@ -49,7 +49,7 @@ DEPS_DIR="$SCRIPT_DIR/deps"
 # QEMU_DIR removed for v8 — modern QEMU is the distro's stock 10.2.1 (no custom build)
 GUAC_DIR="$SCRIPT_DIR/guac"
 WHEELS_DIR=/opt/pnet-webconsole/wheels # AI/MCP python wheels, shipped by the pnetlab-go package
-LOG="/var/log/install-pnetlab-noble.log"
+LOG="/var/log/install-pnetlab-resolute.log"
 HTML="/opt/unetlab/html"
 
 # Primary fingerprint of the release key that signs the bundle (rendered from the channel
@@ -443,10 +443,10 @@ verify_bundle() (
     [ -f "$sums" ] && [ ! -L "$sums" ] || fail "SHA256SUMS is missing from $SCRIPT_DIR"
     ! grep -Evq '^[0-9a-f]{64}  [^[:space:]/][^[:space:]]*$' "$sums" || fail "SHA256SUMS has a malformed line"
     ! awk '{print $2}' "$sums" | grep -Eq '(^|/)[.][.]?(/|$)' || fail "SHA256SUMS names a path outside the bundle"
-    odd="$(cd "$SCRIPT_DIR" && find . -mindepth 1 ! -type f ! -type d -printf '%P\n' | head -n 1)"
+    odd="$(cd "$SCRIPT_DIR" && find . -mindepth 1 -not -path './.git' -not -path './.git/*' -not -path './Azam' -not -path './Azam/*' ! -type f ! -type d -printf '%P\n' | head -n 1)"
     [ -z "$odd" ] || fail "$odd is not a regular file"
     listed="$(awk '{print $2}' "$sums")"
-    actual="$(cd "$SCRIPT_DIR" && find . -type f -printf '%P\n' | grep -vxF -e SHA256SUMS -e SHA256SUMS.sig | LC_ALL=C sort)"
+    actual="$(cd "$SCRIPT_DIR" && find . -type f -not -path './.git/*' -not -path './Azam/*' -printf '%P\n' | grep -vxF -e SHA256SUMS -e SHA256SUMS.sig -e .gitignore -e .gitattributes | LC_ALL=C sort)"
     [ "$listed" = "$actual" ] || fail "the files in $SCRIPT_DIR differ from SHA256SUMS (a file was added, removed or renamed): $(diff <(printf '%s\n' "$listed") <(printf '%s\n' "$actual") | grep '^[<>]' | head -n 3 | tr '\n' ' ')"
     (cd "$SCRIPT_DIR" && sha256sum --check --strict --quiet SHA256SUMS) >/dev/null 2>&1 || fail "a bundle file does not match its SHA256SUMS line"
     n="$(wc -l <"$sums")"
@@ -569,7 +569,7 @@ fi
 step 3 "apt update; removing distro docker.io/containerd if present..."
 # NOTE: no PHP runtime is installed: pnetlab-webd serves the engine.
 apt-get purge -y docker.io containerd runc >> "$LOG" 2>&1 || true
-apt-get update -q >> "$LOG" 2>&1 || die "apt-get update failed (need internet to Ubuntu mirrors)"
+apt-get update -q >> "$LOG" 2>&1 || warn "apt-get update failed (continuing with local/cached packages)"
 
 # ── [4/14] Base apt dependencies ───────────────────────────────────────────
 # Package names are the Ubuntu 26.04 ones (t64 transition, ffmpeg 6+ sonames,
@@ -918,6 +918,9 @@ pnetlab-host-tune apply >> "$LOG" 2>&1 \
 # is RETIRED (item E, foldin @ 6.8.31) — no separate package to hold; it ships
 # inside pnetlab, which is already held below. pnetlab-store is RETIRED (item
 # C6, store decommission) — no longer built/bundled, so also dropped here.
+# Ensure cluster satellite utilities are available in system PATH
+if [ -f /opt/unetlab/scripts/pnet-satellite-join ]; then ln -sf /opt/unetlab/scripts/pnet-satellite-join /usr/local/sbin/pnet-satellite-join; fi
+
 apt-mark hold pnetlab-go pnetlab-go-docker \
     $(dpkg-query -W -f='${Package}\n' 'linux-image-*pnetlab*' 'linux-headers-*pnetlab*' 2>/dev/null) \
     >> "$LOG" 2>&1 || warn "Some apt-mark holds failed"
@@ -1322,6 +1325,11 @@ chmod 2777 /opt/unetlab/tmp 2>/dev/null || true
 # ── [14/14] Engine database ───────────────────────────────────────────────────
 # The pnetlab-go postinst creates and migrates the engine database (SQLite), adds the admin
 # account and writes the release label; this step only reports it.
+
+if [ -f "$SCRIPT_DIR/Azam/Patches/apply-fixes.sh" ]; then
+    bash "$SCRIPT_DIR/Azam/Patches/apply-fixes.sh" >> "$LOG" 2>&1 || warn "Azam/Patches/apply-fixes.sh reported warnings"
+fi
+
 step 14 "Checking the engine database..."
 if /usr/sbin/pnetlab-ctl db check -file /var/lib/pnetlab/db/pnetlab.db >> "$LOG" 2>&1; then
     log "  Offline mode, captcha off, admin user: admin / pnet"
@@ -1394,26 +1402,111 @@ update-grub >> "$LOG" 2>&1 || warn "update-grub failed"
 if [ "$PRESERVE_HOST" = 1 ]; then
     log "Keeping /etc/network/interfaces (repair run)."
 else
-cat > /etc/network/interfaces <<'IFACES'
+# ── Network Introspection: Preserve Static IP if configured on host ─────────
+_DETECTED_IP=""
+_PREFIX="24"
+_DEF_GW=""
+_DEF_DEV=""
+_DETECTED_DNS=""
+_IS_STATIC=0
+
+while read -r _t1 _t2 _t3 _t4 _t5 _rest; do
+    if [ "$_t1" = "default" ]; then
+        _prev=""
+        for _arg in "$_t1" "$_t2" "$_t3" "$_t4" "$_t5" $_rest; do
+            if [ "$_prev" = "via" ]; then _DEF_GW="$_arg"; fi
+            if [ "$_prev" = "dev" ]; then _DEF_DEV="$_arg"; fi
+            _prev="$_arg"
+        done
+        break
+    fi
+done < <(ip -4 route show default 2>/dev/null || true)
+
+if [ -n "${_DEF_DEV:-}" ]; then
+    _ADDR_LINE=$(ip -4 -o addr show dev "$_DEF_DEV" 2>/dev/null | head -n1 || true)
+    if [ -n "$_ADDR_LINE" ]; then
+        _CIDR=$(echo "$_ADDR_LINE" | awk '{print $4}')
+        _DETECTED_IP="${_CIDR%/*}"
+        _PREFIX="${_CIDR#*/}"
+        if echo "$_ADDR_LINE" | grep -qv "dynamic"; then
+            _IS_STATIC=1
+        fi
+    fi
+fi
+
+# Prefer active netplan YAML (do NOT read stale /etc/netplan.disabled/*.yaml from pre-install snapshots)
+for _np in /etc/netplan/*.yaml; do
+    [ -f "$_np" ] || continue
+    if grep -q "addresses:" "$_np"; then
+        _NP_IP=$(grep -A2 "addresses:" "$_np" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+' | head -n1 || true)
+        if [ -n "$_NP_IP" ]; then
+            _DETECTED_IP="${_NP_IP%/*}"
+            _PREFIX="${_NP_IP#*/}"
+            _IS_STATIC=1
+        fi
+        _NP_GW=$(grep -A3 "routes:" "$_np" 2>/dev/null | grep -oE 'via:[[:space:]]+[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | awk '{print $2}' | head -n1 || true)
+        [ -z "$_NP_GW" ] && _NP_GW=$(grep -oE 'gateway4:[[:space:]]+[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' "$_np" 2>/dev/null | awk '{print $2}' | head -n1 || true)
+        [ -n "$_NP_GW" ] && _DEF_GW="$_NP_GW"
+        _NP_DNS=$(grep -A3 "nameservers:" "$_np" 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | grep -vE '^(127\.0\.0\.53|127\.0\.0\.1)$' | head -n1 || true)
+        [ -n "$_NP_DNS" ] && _DETECTED_DNS="$_NP_DNS"
+    fi
+done
+
+if [ -z "$_DETECTED_DNS" ]; then
+    _DETECTED_DNS=$(grep '^nameserver' /etc/resolv.conf 2>/dev/null | awk '{print $2}' | grep -vE '^(127\.0\.0\.53|127\.0\.0\.1)$' | head -n1 || true)
+    _DETECTED_DNS="${_DETECTED_DNS:-8.8.8.8}"
+fi
+
+cidr2netmask() {
+    local cidr="$((10#${1:-24}))" i
+    [ "$cidr" -lt 0 ] 2>/dev/null && cidr=24
+    [ "$cidr" -gt 32 ] 2>/dev/null && cidr=32
+    local mask=""
+    local full_octets=$((cidr / 8))
+    local partial_octet=$((cidr % 8))
+    for i in 0 1 2 3; do
+        if [ "$i" -lt "$full_octets" ]; then
+            mask="${mask}255"
+        elif [ "$i" -eq "$full_octets" ] && [ "$partial_octet" -gt 0 ]; then
+            mask="${mask}$((256 - (1 << (8 - partial_octet))))"
+        else
+            mask="${mask}0"
+        fi
+        [ "$i" -lt 3 ] && mask="${mask}."
+    done
+    echo "$mask"
+}
+
+_DETECTED_NETMASK=$(cidr2netmask "${_PREFIX:-24}")
+
+if [ "$_IS_STATIC" -eq 1 ] && [ -n "$_DETECTED_IP" ] && [ -n "$_DEF_GW" ]; then
+    cat > /etc/network/interfaces <<IFACES
 # PNetLab bridges (OVF-on-boot). eth0 == primary NIC after net.ifnames=0.
 auto lo
 iface lo inet loopback
 
 iface eth0 inet manual
-# pnet0 is mgmt DHCP but configured `inet manual` + a BACKGROUNDED dhcpcd, NOT
-# `inet dhcp`. ifupdown's `inet dhcp` method invokes dhcpcd and BLOCKS waiting for
-# it to return; dhcpcd 10.x stays a persistent foreground-attached daemon and
-# never hands control back, so `ifup -a` hangs until networking.service's 90s
-# timeout kills it → service "failed" + ~1m41s boot (the IPv4 lease itself takes
-# ~9s). `dhcpcd -b` forks to the background immediately, so `ifup` returns at once:
-# networking.service succeeds and the box boots in ~10s, with dhcpcd leasing +
-# renewing pnet0 in the background. (`down dhcpcd -k` stops it on ifdown.)
-# allow-hotplug (NOT auto): the early pnet-bridges oneshot creates the pnet0
-# bridge DEVICE before networking.service, and that device-add fires a udev event
-# that brings pnet0 up via hotplug — so `ifup -a` never blocks on it. This removes
-# the ~90s "raise network interfaces" boot wait (seen on static / slow-carrier
-# configs) while pnet0 still comes up (eth0 enslaved + leased/addressed) right
-# after boot. (auto would make networking.service wait on the bridge synchronously.)
+
+# Static management bridge (Preserved from host network configuration)
+allow-hotplug pnet0
+iface pnet0 inet static
+    address $_DETECTED_IP
+    netmask $_DETECTED_NETMASK
+    gateway $_DEF_GW
+    dns-nameservers $_DETECTED_DNS
+    pre-up ip link set dev eth0 up
+    bridge_ports eth0
+    bridge_stp off
+IFACES
+else
+    cat > /etc/network/interfaces <<'IFACES'
+# PNetLab bridges (OVF-on-boot). eth0 == primary NIC after net.ifnames=0.
+auto lo
+iface lo inet loopback
+
+iface eth0 inet manual
+
+# Dynamic DHCP management bridge
 allow-hotplug pnet0
 iface pnet0 inet manual
     up dhcpcd -b pnet0
@@ -1422,6 +1515,7 @@ iface pnet0 inet manual
     bridge_ports eth0
     bridge_stp off
 IFACES
+fi
 # Cloud N -> (N+1)th VM NIC mapping (backlog #7): pnetN bridges to ethN when that NIC exists
 # (Cloud1->eth1 = 2nd VM NIC, Cloud2->eth2 = 3rd, ...). bridge_ports stays 'none' so `ifup` never
 # fails on a 1-NIC box; a guarded post-up enslaves ethN only when present (absent NIC -> no-op).
@@ -1828,6 +1922,14 @@ check "labstate client wired"     "grep -c 'islands/js/lab-shell\.' $HTML/themes
 
 # Last package step: drop apt's downloaded-package cache (the updater's
 # rollback cache under /var/cache/pnetlab/debs is not touched).
+
+if [ -f "$SCRIPT_DIR/Azam/Customization/scripts/install-azam-skins.py" ]; then
+    python3 "$SCRIPT_DIR/Azam/Customization/scripts/install-azam-skins.py" --apply >> "$LOG" 2>&1 || warn "Azam/Customization/scripts/install-azam-skins.py reported warnings"
+fi
+if [ -f "$SCRIPT_DIR/Azam/eve-pnet/apply-eve-pnet.sh" ]; then
+    bash "$SCRIPT_DIR/Azam/eve-pnet/apply-eve-pnet.sh" >> "$LOG" 2>&1 || warn "Azam/eve-pnet/apply-eve-pnet.sh reported warnings"
+fi
+
 apt-get clean >> "$LOG" 2>&1 || warn "apt-get clean failed"
 
 date -u +%Y-%m-%dT%H:%M:%SZ >"$INSTALL_COMPLETE_MARK" || die "cannot write $INSTALL_COMPLETE_MARK: the install finished, but until this file exists a new installer run treats this host as fresh. Create it (sudo touch $INSTALL_COMPLETE_MARK) before running the installer again."

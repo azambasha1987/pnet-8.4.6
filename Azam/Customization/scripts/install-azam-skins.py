@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""install-azam-skins.py — Standalone Installer, Verifier & Rollback Tool for Azam-Customization.
+"""install-azam-skins.py — Standalone Installer, Verifier & Rollback Tool for Azam/Customization.
 
 Deploys the 5 Eye-Friendly Studio Skins (Option B: Animated Login Halo + Static High-Speed Workspace)
 without altering stock PNetLab themes or requiring any extra background services.
 
 Usage:
-  python3 Azam-Customization/scripts/install-azam-skins.py --apply
-  python3 Azam-Customization/scripts/install-azam-skins.py --apply --default-skin crimson-ops
-  python3 Azam-Customization/scripts/install-azam-skins.py --check
-  python3 Azam-Customization/scripts/install-azam-skins.py --dry-run
-  python3 Azam-Customization/scripts/install-azam-skins.py --rollback
+  python3 Azam/Customization/scripts/install-azam-skins.py --apply
+  python3 Azam/Customization/scripts/install-azam-skins.py --apply --default-skin crimson-ops
+  python3 Azam/Customization/scripts/install-azam-skins.py --check
+  python3 Azam/Customization/scripts/install-azam-skins.py --dry-run
+  python3 Azam/Customization/scripts/install-azam-skins.py --rollback
 """
 
 import argparse
@@ -37,6 +37,8 @@ BLOCK_RE = re.compile(
 
 VALID_SKINS = ("", "crimson-ops", "amber-forge", "violet-cyber", "oceanic-jade", "mocha-dune")
 APT_HOOK_PATH = "/etc/apt/apt.conf.d/99-azam-customization-skins"
+STAGE_DIR = "/usr/local/lib/pnet-azam-customization"
+SKIN_CONF_PATH = "/etc/pnetlab/azam-skin.conf"
 
 
 def log(msg, tag="INFO"):
@@ -103,10 +105,67 @@ def _strip_block(text):
     return re.sub(r"\n{2,}(</head>)", r"\n\1", out)
 
 
-def apply_or_check(root="/", default_skin="", dry_run=False, check_mode=False):
+def _read_persisted_skin(root):
+    conf = _rp(root, SKIN_CONF_PATH)
+    if os.path.isfile(conf):
+        try:
+            raw = open(conf, "r", encoding="utf-8", errors="ignore").read()
+            m = re.search(r"(?m)^[ \t]*default_skin[ \t]*=[ \t]*([A-Za-z0-9_-]*)", raw)
+            if m and m.group(1) in VALID_SKINS:
+                return m.group(1)
+        except Exception:
+            pass
+    for rel in ("/opt/unetlab/html/login/index.html", "/opt/unetlab/html/main/index.html"):
+        hp = _rp(root, rel)
+        if os.path.isfile(hp):
+            try:
+                raw = open(hp, "r", encoding="utf-8", errors="ignore").read()
+                m = re.search(r'<meta\s+name=["\']azam-default-skin["\']\s+content=["\']([A-Za-z0-9_-]+)["\']', raw)
+                if m and m.group(1) in VALID_SKINS:
+                    return m.group(1)
+            except Exception:
+                pass
+    return ""
+
+
+def _stage_bundle(stage_dir=STAGE_DIR):
+    os.makedirs(stage_dir, exist_ok=True)
+    for sub in ("overlays", "scripts"):
+        src_sub = os.path.join(CUSTOM_DIR, sub)
+        dst_sub = os.path.join(stage_dir, sub)
+        if os.path.isdir(src_sub):
+            tmp_sub = f"{dst_sub}.tmp.{os.getpid()}"
+            if os.path.exists(tmp_sub):
+                shutil.rmtree(tmp_sub, ignore_errors=True)
+            shutil.copytree(
+                src_sub,
+                tmp_sub,
+                ignore=lambda _d, names: [n for n in names if n == "__pycache__" or n.endswith(".pyc")],
+            )
+            if os.path.exists(dst_sub):
+                shutil.rmtree(dst_sub, ignore_errors=True)
+            os.replace(tmp_sub, dst_sub)
+    staged_installer = os.path.join(stage_dir, "scripts", "install-azam-skins.py")
+    if os.path.isfile(staged_installer):
+        os.chmod(staged_installer, 0o755)
+
+
+def apply_or_check(root="/", default_skin=None, dry_run=False, check_mode=False):
     if not os.path.isfile(CSS_SRC) or not os.path.isfile(JS_SRC):
-        log("Missing overlay CSS/JS files in Azam-Customization/overlays/", "WARN")
+        log("Missing overlay CSS/JS files in Azam/Customization/overlays/", "WARN")
         return False
+
+    skin_conf = _rp(root, SKIN_CONF_PATH)
+    if default_skin is None:
+        resolved_skin = _read_persisted_skin(root)
+    else:
+        resolved_skin = default_skin
+        if not dry_run and not check_mode:
+            if resolved_skin:
+                os.makedirs(os.path.dirname(skin_conf), exist_ok=True)
+                _atomic_write(skin_conf, f"default_skin={resolved_skin}\n", 0o644)
+            elif os.path.isfile(skin_conf):
+                os.remove(skin_conf)
 
     css_ver = _sha8(CSS_SRC)
     js_ver = _sha8(JS_SRC)
@@ -132,7 +191,7 @@ def apply_or_check(root="/", default_skin="", dry_run=False, check_mode=False):
         log("No PNetLab HTML targets found under root.", "WARN")
         return False
 
-    block = render_head_block(css_ver, js_ver, default_skin)
+    block = render_head_block(css_ver, js_ver, resolved_skin)
     for html_path in targets:
         raw = open(html_path, "r", encoding="utf-8", errors="replace").read().replace("\r\n", "\n")
         if "</head>" not in raw:
@@ -152,11 +211,14 @@ def apply_or_check(root="/", default_skin="", dry_run=False, check_mode=False):
                 _atomic_write(html_path, desired, 0o644)
                 log(f"Updated HTML hook: {html_path}", "APPLIED")
 
-    # Install APT post-upgrade self-heal hook only on live Linux host (root == "/")
+    # Stage bundle to /usr/local/lib/pnet-azam-customization/ and install APT post-upgrade self-heal hook
     if root == "/" and os.name != "nt" and os.path.isdir("/etc/apt/apt.conf.d"):
+        if not dry_run and not check_mode and os.path.realpath(CUSTOM_DIR) != os.path.realpath(STAGE_DIR):
+            _stage_bundle(STAGE_DIR)
+        staged_script = os.path.join(STAGE_DIR, "scripts", "install-azam-skins.py")
         hook_cmd = (
             'DPkg::Post-Invoke { "'
-            f"python3 '{os.path.abspath(__file__)}' --apply >/dev/null 2>&1 || true"
+            f"python3 '{staged_script}' --apply >/dev/null 2>&1 || true"
             '"; };\n'
         )
         cur_hook = open(APT_HOOK_PATH, "r", encoding="utf-8").read() if os.path.isfile(APT_HOOK_PATH) else None
@@ -192,6 +254,21 @@ def rollback(root="/", dry_run=False):
                 os.remove(dst)
                 log(f"Removed {dst}", "ROLLBACK")
 
+    skin_conf = _rp(root, SKIN_CONF_PATH)
+    if os.path.isfile(skin_conf):
+        if dry_run:
+            log(f"Would remove {skin_conf}", "PLAN")
+        else:
+            os.remove(skin_conf)
+            log(f"Removed {skin_conf}", "ROLLBACK")
+
+    if root == "/" and os.path.isdir(STAGE_DIR):
+        if dry_run:
+            log(f"Would remove staged bundle {STAGE_DIR}", "PLAN")
+        else:
+            shutil.rmtree(STAGE_DIR, ignore_errors=True)
+            log(f"Removed staged bundle {STAGE_DIR}", "ROLLBACK")
+
     if root == "/" and os.path.isfile(APT_HOOK_PATH):
         if dry_run:
             log(f"Would remove {APT_HOOK_PATH}", "PLAN")
@@ -202,17 +279,17 @@ def rollback(root="/", dry_run=False):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Azam-Customization 5 Studio Skins Installer")
+    parser = argparse.ArgumentParser(description="Azam/Customization 5 Studio Skins Installer")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--apply", action="store_true", help="Install/update overlays and HTML hooks")
     group.add_argument("--check", action="store_true", help="Verify installation without modifying files")
     group.add_argument("--dry-run", action="store_true", help="Preview changes without writing")
-    group.add_argument("--rollback", action="store_true", help="Cleanly remove Azam-Customization hooks and files")
-    parser.add_argument("--default-skin", default="", choices=VALID_SKINS, help="Optional default skin for fresh browsers")
+    group.add_argument("--rollback", action="store_true", help="Cleanly remove Azam/Customization hooks and files")
+    parser.add_argument("--default-skin", default=None, choices=VALID_SKINS, help="Optional default skin for fresh browsers (preserves existing choice when omitted)")
     parser.add_argument("--root", default="/", help="Target root filesystem (default: /)")
     args = parser.parse_args()
 
-    default_skin = "" if args.default_skin == "" else args.default_skin
+    default_skin = args.default_skin
     if args.rollback:
         ok = rollback(root=args.root, dry_run=False)
         sys.exit(0 if ok else 1)
@@ -228,9 +305,9 @@ def main():
     )
     if args.check:
         if ok:
-            log("[CHECK OK] Azam-Customization Studio skins verified.", "OK")
+            log("[CHECK OK] Azam/Customization Studio skins verified.", "OK")
             sys.exit(0)
-        log("[CHECK FAIL] Azam-Customization Studio skins missing or out of sync.", "WARN")
+        log("[CHECK FAIL] Azam/Customization Studio skins missing or out of sync.", "WARN")
         sys.exit(1)
     sys.exit(0 if ok else 1)
 

@@ -1,4 +1,5 @@
-// GAP-06: Customizable wg0, docker0, nat0 Subnets + Route Collision Scanner + 60s Confirm
+// GAP-06: nat0 Subnet Customization + Route Collision Scanner + 60s Confirm
+// (PNETLab 8.4.6 natively manages docker_net / wg_net in System Settings.)
 import { apiJSON, createModal } from '/ext/loader.js?v=evepnet128';
 
 let mountedBtn = false;
@@ -16,22 +17,26 @@ export function mountSystemSubnets() {
   const btn = document.createElement('button');
   btn.className = 'ep-btn ep-btn-primary';
   btn.dataset.epRoute = 'system';
-  btn.textContent = 'Internal Subnets (GAP-06)';
+  btn.textContent = 'nat0 & Collision Scan';
   btn.onclick = openSubnetsModal;
   bar.appendChild(btn);
 }
 
 async function openSubnetsModal() {
-  const { body } = createModal('Internal Subnets (nat0 / docker0 / pnwg0) + Collision Scanner');
+  const { body } = createModal('nat0 Cloud Subnet & Route Collision Scanner (8.4.6)');
   const card = document.createElement('div');
   card.className = 'ep-card';
   card.innerHTML = `
+    <div style="font-size:11px;opacity:0.85;margin-bottom:8px">
+      Note: PNETLab 8.4.6 natively manages <code>docker_net</code> and <code>wg_net</code> in System Settings.
+      Use this tool for <code>nat0</code> customization and cross-interface route collision checks.
+    </div>
     <div class="ep-grid ep-grid-2">
       <div><label>nat0 Cloud Subnet CIDR</label><input id="ep-sub-nat0" class="ep-input" placeholder="10.0.137.0/24"></div>
       <div><label>nat0 DHCP DNS Server</label><input id="ep-sub-dns" class="ep-input" placeholder="8.8.8.8"></div>
-      <div><label>docker0 Bridge BIP</label><input id="ep-sub-docker" class="ep-input" placeholder="172.17.0.1/16"></div>
-      <div><label>Docker Address Pool</label><input id="ep-sub-pool" class="ep-input" placeholder="10.177.0.0/16"></div>
-      <div><label>pnwg0 WireGuard CIDR</label><input id="ep-sub-wg0" class="ep-input" placeholder="10.250.250.0/24"></div>
+      <div><label>docker0 Bridge BIP (8.4.6 native aware)</label><input id="ep-sub-docker" class="ep-input" placeholder="172.17.0.1/16"></div>
+      <div><label>Docker Address Pool (8.4.6 native aware)</label><input id="ep-sub-pool" class="ep-input" placeholder="10.177.0.0/16"></div>
+      <div><label>pnwg0 WireGuard CIDR (8.4.6 native aware)</label><input id="ep-sub-wg0" class="ep-input" placeholder="10.250.250.0/24"></div>
       <div><label>Satellite IPs (comma-sep collision check)</label><input id="ep-sub-sats" class="ep-input" placeholder="192.168.1.31,192.168.1.32"></div>
     </div>
     <div class="ep-row" style="margin-top:10px">

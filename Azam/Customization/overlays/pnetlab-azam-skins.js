@@ -1,5 +1,5 @@
 /* ============================================================================
-   Azam-Customization — Unified Studio Skin Engine (pnetlab-azam-skins.js)
+   Azam/Customization — Unified Studio Skin Engine (pnetlab-azam-skins.js)
    Option B: Animated Login Halo + Static High-Speed Workspace
    CSP-safe: plain vanilla JS, zero eval/inline handlers, zero polling timers.
    ============================================================================ */

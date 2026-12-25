@@ -2,7 +2,7 @@
 """
 eve-pnet Idempotent Patch Engine (--apply / --dry-run / --check / --rollback / --quiesce-ingress / --reconcile / --satellite)
 Guarantees zero disk edits to fingerprinted PNETLab HTML/islands/webd files,
-symlink-safe QEMU wrapping compatible with Azam-Patches, and backup storage
+symlink-safe QEMU wrapping compatible with Azam/Patches, and backup storage
 strictly under /var/lib/eve-pnet/backups/.
 """
 
@@ -106,6 +106,18 @@ def is_apache_active(root="/"):
         return False
     rc, out, _ = run_cmd(["systemctl", "is-active", "apache2"], root=root)
     return rc == 0 and out == "active"
+
+
+def is_satellite_role(root="/"):
+    """Return True when /etc/pnetlab/role.conf configures role = satellite."""
+    role_conf = pjoin(root, "/etc/pnetlab/role.conf")
+    if os.path.isfile(role_conf):
+        try:
+            with open(role_conf, "r", encoding="utf-8", errors="ignore") as f:
+                return bool(re.search(r"(?im)^[ \t]*role[ \t]*=[ \t]*satellite\b", f.read()))
+        except Exception:
+            pass
+    return False
 
 
 def set_webd_trust_forwarded(webd_conf, enabled, backup_root, sys_root="/", dry_run=False):
@@ -213,7 +225,7 @@ def apply_all(args):
     root = os.path.abspath(args.root) if args.root != "/" else "/"
     backup_root = pjoin(root, "/var/lib/eve-pnet/backups")
     data_root = pjoin(root, "/opt/unetlab/data/eve-pnet")
-    is_sat = args.satellite
+    is_sat = args.satellite or is_satellite_role(root)
     dry = args.dry_run
 
     if not args.skip_manifest and not verify_manifest(SCRIPT_DIR):
@@ -259,12 +271,24 @@ def apply_all(args):
 
     sat_flag = pjoin(root, "/etc/eve-pnet/satellite.mode")
     if is_sat:
+        sock_override = pjoin(root, "/etc/systemd/system/pnetlab-webd.socket.d/override.conf")
         if not dry:
             with open(sat_flag, "w", encoding="utf-8") as f:
                 f.write("satellite\n")
+            # Reconcile standalone->satellite transitions cleanly (tear down Master HTTP proxy)
+            if os.path.isfile(sock_override):
+                os.remove(sock_override)
+                try:
+                    os.rmdir(os.path.dirname(sock_override))
+                except OSError:
+                    pass
+                set_webd_trust_forwarded(pjoin(root, "/etc/pnetlab/webd.conf"), False, backup_root, sys_root=root, dry_run=dry)
         if root == "/" and not dry:
+            run_cmd(["systemctl", "disable", "--now", "pnet-extd.service", "eve-pnet-failsafe.service", "eve-pnet-netapply.service"], root=root)
+            run_cmd(["systemctl", "unmask", "pnetlab-webd.socket"], root=root)
             run_cmd(["systemctl", "daemon-reload"], root=root)
             run_cmd(["systemctl", "enable", "--now", "eve-pnet-postupgrade.path"], root=root)
+            run_cmd(["systemctl", "restart", "pnetlab-webd.socket", "pnetlab-webd.service"], root=root)
         print("[OK] Satellite role deployed cleanly (zero HTTP daemon on Satellite).")
         return 0
 
@@ -357,7 +381,7 @@ def quiesce_ingress(args):
         run_cmd(["systemctl", "reset-failed", "pnetlab-webd.service", "pnetlab-webd.socket"], root=root)
         run_cmd(["systemctl", "start", "pnetlab-webd.socket"], root=root)
         run_cmd(["systemctl", "start", "pnetlab-webd.service"], root=root)
-    print("[OK] Ingress quiesced cleanly for manual Azam-Patches run. Run --reconcile afterward.")
+    print("[OK] Ingress quiesced cleanly for manual Azam/Patches run. Run --reconcile afterward.")
     return 0
 
 
@@ -367,7 +391,7 @@ def check_state(args):
     for p in ("/usr/local/sbin/pnet-extctl", "/usr/local/sbin/eve-pnet-qemu-mac-hook"):
         if not os.path.isfile(pjoin(root, p)):
             failures.append(f"missing {p}")
-    is_sat = os.path.isfile(pjoin(root, "/etc/eve-pnet/satellite.mode")) or args.satellite
+    is_sat = os.path.isfile(pjoin(root, "/etc/eve-pnet/satellite.mode")) or args.satellite or is_satellite_role(root)
     if not is_sat:
         for p in ("/usr/local/sbin/pnet-extd", "/usr/local/bin/dc", "/opt/unetlab/html/ext/loader.js",
                   "/opt/unetlab/html/templates/intel/docker_dind.yml", "/etc/systemd/system/pnet-extd.service",

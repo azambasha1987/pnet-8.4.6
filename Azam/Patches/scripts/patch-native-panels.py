@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """patch-native-panels.py — Universal Fixes & Enhancements for Remaining Native PNetLab Features.
-Maintained in Azam-Patches/scripts/ (supports --dry-run, --check, --rollback, --root <dir>).
+Maintained in Azam/Patches/scripts/ (supports --dry-run, --check, --rollback, --root <dir>).
 
 Covers:
   1. Deploys pnetlab-native-panels.css + pnetlab-native-panels-enhancements.js into themes/*

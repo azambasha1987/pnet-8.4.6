@@ -3,7 +3,7 @@
 eve-pnet Automated Verification Suite
 Supports:
   --dry      Offline Stage 1 verification (isolation, QEMU hook mock, sandboxed apply/check/rollback)
-  --live     On-host / 3-VM live Master + Satellite verification (resource budget, failsafe, Azam-Patches coexistence)
+  --live     On-host / 3-VM live Master + Satellite verification (resource budget, failsafe, Azam/Patches coexistence)
 """
 
 import argparse
@@ -73,7 +73,7 @@ def test_dry_qemu_mac_hook():
 def test_dry_sandbox_cycle():
     """D2: Sandboxed rootfs --apply -> --check -> --rollback -> verify byte-for-byte identity."""
     with tempfile.TemporaryDirectory() as sandbox:
-        # Stage mock PNETLab + Azam-Patches tree inside sandbox
+        # Stage mock PNETLab + Azam/Patches tree inside sandbox
         for d in (
             "etc/pnetlab",
             "etc/network/interfaces.d",
@@ -100,7 +100,7 @@ def test_dry_sandbox_cycle():
             f.write("<html><body>Stock Index</body></html>\n")
         orig_idx_sha = hashlib.sha256(open(idx_html, "rb").read()).hexdigest()
 
-        labshell_js = os.path.join(sandbox, "opt/unetlab/html/themes/default/islands/js/lab-shell.BB9UCeDV.js")
+        labshell_js = os.path.join(sandbox, "opt/unetlab/html/themes/default/islands/js/lab-shell.Dbu48uSd.js")
         with open(labshell_js, "w", encoding="utf-8") as f:
             f.write("/* AZAM-PATCH:FITVIEW */ console.log('stock');\n")
         orig_js_sha = hashlib.sha256(open(labshell_js, "rb").read()).hexdigest()
@@ -134,7 +134,7 @@ def test_dry_sandbox_cycle():
             assert hashlib.sha256(open(idx_html, "rb").read()).hexdigest() == orig_idx_sha, "index.html mutated!"
             assert hashlib.sha256(open(labshell_js, "rb").read()).hexdigest() == orig_js_sha, "lab-shell.js mutated!"
             if not win_no_symlink:
-                assert os.path.islink(qbin), "qemu-system-x86_64 must stay a symlink (Azam-Patches rule)"
+                assert os.path.islink(qbin), "qemu-system-x86_64 must stay a symlink (Azam/Patches rule)"
             assert "trust_forwarded = yes" in open(webd_conf, encoding="utf-8").read(), "webd.conf trust_forwarded not set"
 
             subprocess.run([sys.executable, applier, "--rollback", "--root", sandbox], check=True)
@@ -143,6 +143,14 @@ def test_dry_sandbox_cycle():
             else:
                 assert "#!/bin/sh" in open(qbin, encoding="utf-8").read(), "QEMU file not restored after rollback"
             assert not os.path.exists(os.path.join(sandbox, "opt/unetlab/html/ext")), "/ext UI directory not cleaned up"
+
+            # Also verify automatic /etc/pnetlab/role.conf satellite detection without --satellite
+            with open(os.path.join(sandbox, "etc/pnetlab/role.conf"), "w", encoding="utf-8") as rf:
+                rf.write("role = satellite\n")
+            subprocess.run([sys.executable, applier, "--apply", "--skip-manifest", "--root", sandbox], check=True)
+            subprocess.run([sys.executable, applier, "--check", "--root", sandbox], check=True)
+            assert os.path.isfile(os.path.join(sandbox, "etc/eve-pnet/satellite.mode")), "satellite.mode not created from role.conf"
+            assert not os.path.isfile(os.path.join(sandbox, "usr/local/sbin/pnet-extd")), "pnet-extd should not be deployed on satellite"
         finally:
             for d in created_dummies:
                 if os.path.isfile(d):
@@ -157,8 +165,10 @@ def test_live_host():
     applier = os.path.join(SCRIPT_DIR, "apply-eve-pnet.py")
     subprocess.run([sys.executable, applier, "--check"], check=True)
 
-    # Verify Azam-Patches test suite still passes 100% if present
-    azam_test = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "Azam-Patches", "scripts", "test-suite.py"))
+    # Verify Azam/Patches test suite still passes 100% if present
+    azam_test = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "Patches", "scripts", "test-suite.py"))
+    if not os.path.isfile(azam_test):
+        azam_test = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "..", "Azam", "Patches", "scripts", "test-suite.py"))
     if os.path.isfile(azam_test):
         subprocess.run([sys.executable, azam_test], check=True)
 

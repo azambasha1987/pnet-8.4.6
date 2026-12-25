@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""apply-fixes.py — Master Hotfix, Web/Binary Patcher & Bundle Engine for PNET-GO.
-Maintained in Azam-Patches/ for personal lab environments.
+"""apply-fixes.py — Master Hotfix, Web/Binary Patcher & Bundle Engine for PNETLab 8.4.6.
+Maintained in Azam/Patches/ for personal lab environments.
 
 Usage:
-  python3 Azam-Patches/apply-fixes.py             # Apply bundle + host software patches
-  python3 Azam-Patches/apply-fixes.py --dry-run   # Preview status without modifying files
-  python3 Azam-Patches/apply-fixes.py --check     # Strict verify (exits non-zero if unpatched)
-  python3 Azam-Patches/apply-fixes.py --host-only # Skip repo bundle manifest checks
-  python3 Azam-Patches/apply-fixes.py --rollback  # Rollback bundle and host UI/binary patches
+  python3 Azam/Patches/apply-fixes.py             # Apply bundle + host software patches
+  python3 Azam/Patches/apply-fixes.py --dry-run   # Preview status without modifying files
+  python3 Azam/Patches/apply-fixes.py --check     # Strict verify (exits non-zero if unpatched)
+  python3 Azam/Patches/apply-fixes.py --host-only # Skip repo bundle manifest checks
+  python3 Azam/Patches/apply-fixes.py --rollback  # Rollback bundle and host UI/binary patches
 """
 
 import email.utils
@@ -22,11 +22,26 @@ import sys
 import warnings
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-ROOT_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
+
+
+def _resolve_root_dir():
+    """Return the PNETLab bundle root whether invoked from Azam/Patches/ or staged dir."""
+    parent_1 = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
+    parent_2 = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
+    for cand in (parent_2, parent_1):
+        if os.path.isdir(os.path.join(cand, "pnetlab-debs")) or glob.glob(
+            os.path.join(cand, "install-pnetlab-*-resolute.sh")
+        ):
+            return cand
+    if os.path.basename(parent_1).lower() == "azam":
+        return parent_2
+    return parent_1
+
+
+ROOT_DIR = _resolve_root_dir()
 MANIFEST_PATH = os.path.join(SCRIPT_DIR, "patch-manifest.json")
 
 HOST_PATCH_SCRIPTS = (
-    ("patch-lab-layout.py", "lab layout sync patch"),
     ("patch-console-names.py", "console tab names patch"),
     ("patch-canvas-fitview.py", "canvas Fit View centering patch"),
     ("patch-deco-styles.py", "canvas decoration style preservation patch"),
@@ -76,7 +91,7 @@ def _atomic_write_text(path, text, mode=0o644):
 
 
 def find_target_file(glob_pattern):
-    excluded_parts = {"azam-patches", "pnet-azam-patches", "azam-docs", ".git", "__pycache__"}
+    excluded_parts = {"azam", "azam-patches", "pnet-azam-patches", "azam-docs", ".git", "__pycache__"}
 
     def _keep(path):
         if path.endswith((".orig", ".tmp", ".bak")):
@@ -314,8 +329,8 @@ def patch_installer_verify_bundle_exclude(target_file, patch_info, dry_run=False
         log(f"{patch_info['id']} on {fname}: verify_bundle() not present in this installer version.", "FIXED")
         return True, False
 
-    if "./Azam-Patches/*" in content and "./.git/*" in content:
-        log(f"{patch_info['id']} on {fname}: verify_bundle() already excludes Azam-Patches/Azam-Docs/.git.", "FIXED")
+    if "./Azam/*" in content and "./.git/*" in content:
+        log(f"{patch_info['id']} on {fname}: verify_bundle() already excludes Azam/.git.", "FIXED")
         return True, False
 
     odd_orig = 'odd="$(cd "$SCRIPT_DIR" && find . -mindepth 1 ! -type f ! -type d -printf \'%P\\n\' | head -n 1)"'
@@ -333,12 +348,12 @@ def patch_installer_verify_bundle_exclude(target_file, patch_info, dry_run=False
         shutil.copy2(target_file, backup_file)
         log(f"Created backup: {os.path.basename(backup_file)}", "BACKUP")
 
-    odd_new = 'odd="$(cd "$SCRIPT_DIR" && find . -mindepth 1 -not -path \'./.git\' -not -path \'./.git/*\' -not -path \'./Azam-Patches\' -not -path \'./Azam-Patches/*\' -not -path \'./Azam-Docs\' -not -path \'./Azam-Docs/*\' ! -type f ! -type d -printf \'%P\\n\' | head -n 1)"'
-    act_new = 'actual="$(cd "$SCRIPT_DIR" && find . -type f -not -path \'./.git/*\' -not -path \'./Azam-Patches/*\' -not -path \'./Azam-Docs/*\' -printf \'%P\\n\' | grep -vxF -e SHA256SUMS -e SHA256SUMS.sig -e .gitignore -e .gitattributes | LC_ALL=C sort)"'
+    odd_new = 'odd="$(cd "$SCRIPT_DIR" && find . -mindepth 1 -not -path \'./.git\' -not -path \'./.git/*\' -not -path \'./Azam\' -not -path \'./Azam/*\' ! -type f ! -type d -printf \'%P\\n\' | head -n 1)"'
+    act_new = 'actual="$(cd "$SCRIPT_DIR" && find . -type f -not -path \'./.git/*\' -not -path \'./Azam/*\' -printf \'%P\\n\' | grep -vxF -e SHA256SUMS -e SHA256SUMS.sig -e .gitignore -e .gitattributes | LC_ALL=C sort)"'
     new_content = content.replace(odd_orig, odd_new, 1).replace(act_orig, act_new, 1)
     mode = os.stat(target_file).st_mode & 0o777
     _atomic_write_text(target_file, new_content, mode or 0o755)
-    log(f"{patch_info['id']} on {fname}: Excluded repo/Azam-Patches/Azam-Docs from verify_bundle().", "APPLIED")
+    log(f"{patch_info['id']} on {fname}: Excluded repo/Azam from verify_bundle().", "APPLIED")
     return True, True
 
 
@@ -416,27 +431,76 @@ def patch_installer_qemu_optimizations(target_file, patch_info, dry_run=False, c
     with open(target_file, "r", encoding="utf-8", errors="replace") as f:
         content = f.read()
     fname = os.path.basename(target_file)
-    if "Azam-Patches/apply-optimizations.sh" in content or "Azam-Patches/apply-fixes.sh" in content:
-        log(f"{patch_info['id']} on {fname}: Optimization hooks already present.", "FIXED")
+    has_patches = "Azam/Patches/apply-fixes.sh" in content
+    has_custom = "Azam/Customization/scripts/install-azam-skins.py" in content
+    has_evepnet = "Azam/eve-pnet/apply-eve-pnet.sh" in content
+    if has_patches and has_custom and has_evepnet:
+        log(f"{patch_info['id']} on {fname}: Azam Patches, Customization & eve-pnet hooks already present.", "FIXED")
         return True, False
 
-    anchor = re.search(r'(^# ── Verification ──|step 14 "Checking the engine database\.\.\."[\s\S]*?fi)', content, re.MULTILINE)
-    if not anchor:
-        log(f"{patch_info['id']} on {fname}: Installer anchor not found.", "WARN")
+    pre_anchor = re.search(
+        r'(^log "=== Verification ==="|^# ── Verification ──|step 14 "Checking the engine database\.\.\."[\s\S]*?fi)',
+        content,
+        re.MULTILINE,
+    )
+    post_anchor = re.search(
+        r'^apt-get clean >> "\$LOG" 2>&1 \|\| warn "apt-get clean failed"',
+        content,
+        re.MULTILINE,
+    )
+    if not pre_anchor or not post_anchor:
+        log(f"{patch_info['id']} on {fname}: Installer pre/post-verification anchors not found.", "WARN")
         return False, True
     if check_mode or dry_run:
-        log(f"{patch_info['id']} on {fname}: Needs Azam-Patches/apply-fixes.sh hook.", "WARN" if check_mode else "APPLIED")
+        log(
+            f"{patch_info['id']} on {fname}: Needs Azam/Patches, Azam/Customization & Azam/eve-pnet installer hooks.",
+            "WARN" if check_mode else "APPLIED",
+        )
         return (False if check_mode else True), True
 
     backup_file = target_file + ".orig"
     if not os.path.exists(backup_file):
         shutil.copy2(target_file, backup_file)
 
-    hook = '\nif [ -f "$SCRIPT_DIR/Azam-Patches/apply-fixes.sh" ]; then\n    bash "$SCRIPT_DIR/Azam-Patches/apply-fixes.sh" >> "$LOG" 2>&1 || warn "Azam-Patches/apply-fixes.sh reported warnings"\nfi\n'
-    new_content = content[:anchor.start()] + hook + content[anchor.start():]
+    new_content = content
+    if not has_patches:
+        pre_hook = (
+            '\nif [ -f "$SCRIPT_DIR/Azam/Patches/apply-fixes.sh" ]; then\n'
+            '    bash "$SCRIPT_DIR/Azam/Patches/apply-fixes.sh" >> "$LOG" 2>&1 || warn "Azam/Patches/apply-fixes.sh reported warnings"\n'
+            'fi\n\n'
+        )
+        pre_m = re.search(
+            r'(^log "=== Verification ==="|^# ── Verification ──|step 14 "Checking the engine database\.\.\."[\s\S]*?fi)',
+            new_content,
+            re.MULTILINE,
+        )
+        new_content = new_content[:pre_m.start()] + pre_hook + new_content[pre_m.start():]
+
+    if not has_custom or not has_evepnet:
+        post_hooks = []
+        if not has_custom:
+            post_hooks.append(
+                'if [ -f "$SCRIPT_DIR/Azam/Customization/scripts/install-azam-skins.py" ]; then\n'
+                '    python3 "$SCRIPT_DIR/Azam/Customization/scripts/install-azam-skins.py" --apply >> "$LOG" 2>&1 || warn "Azam/Customization/scripts/install-azam-skins.py reported warnings"\n'
+                'fi'
+            )
+        if not has_evepnet:
+            post_hooks.append(
+                'if [ -f "$SCRIPT_DIR/Azam/eve-pnet/apply-eve-pnet.sh" ]; then\n'
+                '    bash "$SCRIPT_DIR/Azam/eve-pnet/apply-eve-pnet.sh" >> "$LOG" 2>&1 || warn "Azam/eve-pnet/apply-eve-pnet.sh reported warnings"\n'
+                'fi'
+            )
+        post_block = "\n" + "\n".join(post_hooks) + "\n\n"
+        post_m = re.search(
+            r'^apt-get clean >> "\$LOG" 2>&1 \|\| warn "apt-get clean failed"',
+            new_content,
+            re.MULTILINE,
+        )
+        new_content = new_content[:post_m.start()] + post_block + new_content[post_m.start():]
+
     mode = os.stat(target_file).st_mode & 0o777
     _atomic_write_text(target_file, new_content, mode or 0o755)
-    log(f"{patch_info['id']} on {fname}: Injected Azam-Patches/apply-fixes.sh hook.", "APPLIED")
+    log(f"{patch_info['id']} on {fname}: Injected Azam Patches (pre-verify) + Customization & eve-pnet (post-verify) hooks.", "APPLIED")
     return True, True
 
 
@@ -850,16 +914,19 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
             sj_content = fp.read()
         need_rrsync = bool(re.search(r'(?m)^RRSYNC\s*=\s*"/usr/bin/rrsync"', sj_content))
         webd_re = re.compile(r'(?m)^([ \t]*)subprocess\.run\(\["systemctl", "restart", "pnetlab-webd"\]\)[ \t]*$')
-        need_selfheal = ("pnet-azam-selfheal" not in sj_content) and bool(webd_re.search(sj_content))
-        if need_rrsync or need_selfheal:
+        need_azam_sh = ("pnet-azam-selfheal" not in sj_content) and bool(webd_re.search(sj_content))
+        need_eve_sh = ("eve-pnet-selfheal" not in sj_content) and ("pnet-azam-selfheal" in sj_content or bool(webd_re.search(sj_content)))
+        if need_rrsync or need_azam_sh or need_eve_sh:
             if check_mode:
                 if need_rrsync:
                     log(f"{sat_join} still references non-blocking /usr/bin/rrsync (--check failed).", "WARN")
-                if need_selfheal:
+                if need_azam_sh:
                     log(f"{sat_join} missing post-join pnet-azam-selfheal --force hook (--check failed).", "WARN")
+                if need_eve_sh:
+                    log(f"{sat_join} missing post-join eve-pnet-selfheal hook (--check failed).", "WARN")
                 fail_count += 1
             elif dry_run:
-                log(f"Would harden {sat_join} (rrsync={need_rrsync}, selfheal={need_selfheal}) (Dry Run).", "APPLIED")
+                log(f"Would harden {sat_join} (rrsync={need_rrsync}, azam_selfheal={need_azam_sh}, eve_selfheal={need_eve_sh}) (Dry Run).", "APPLIED")
                 ok_count += 1
             else:
                 sj_backup = sat_join + ".orig"
@@ -872,7 +939,7 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
                         'RRSYNC = "/usr/local/sbin/pnet-rrsync"',
                         new_sj,
                     )
-                if need_selfheal:
+                if need_azam_sh:
                     new_sj = webd_re.sub(
                         lambda m: (
                             f'{m.group(0)}\n'
@@ -882,8 +949,22 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
                         new_sj,
                         count=1,
                     )
+                if need_eve_sh:
+                    azam_call_re = re.compile(
+                        r'(?m)^([ \t]*)subprocess\.run\(\["/usr/local/sbin/pnet-azam-selfheal", "--force"\], check=False\)[ \t]*$'
+                    )
+                    if azam_call_re.search(new_sj):
+                        new_sj = azam_call_re.sub(
+                            lambda m: (
+                                f'{m.group(0)}\n'
+                                f'{m.group(1)}if os.path.isfile("/usr/local/sbin/eve-pnet-selfheal"):\n'
+                                f'{m.group(1)}    subprocess.run(["/usr/local/sbin/eve-pnet-selfheal"], check=False)'
+                            ),
+                            new_sj,
+                            count=1,
+                        )
                 _atomic_write_text(sat_join, new_sj, 0o755)
-                log(f"Hardened {sat_join} (rrsync={need_rrsync}, post-join selfheal={need_selfheal}).", "APPLIED")
+                log(f"Hardened {sat_join} (rrsync={need_rrsync}, azam_selfheal={need_azam_sh}, eve_selfheal={need_eve_sh}).", "APPLIED")
                 ok_count += 1
 
     # 10. Harden all /opt/unetlab/config_scripts/config_*.py against 100% CPU pexpect.EOF spin loops
@@ -1027,81 +1108,7 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
         else:
             ok_count += 1
 
-    # 12. Harden pnet-imgsync.sh Docker transfer against Satellite /opt/unetlab 0700 wipeout (Bug 21)
-    imgsync_path = "/opt/unetlab/scripts/pnet-imgsync.sh"
-    if os.path.isfile(imgsync_path):
-        is_src = open(imgsync_path, "r", encoding="utf-8", errors="replace").read()
-        old_rsync_snippet = '( cd "$STAGE" && rsync -a -R -e "$SSHOPT" --info=progress2 "./$DST_REL" "root@${SAT}:." 2>&1 )'
-        if old_rsync_snippet in is_src:
-            if check_mode:
-                log(f"{imgsync_path} missing 0755 stage chmod / --no-perms guard (Bug 21 --check failed).", "WARN")
-                fail_count += 1
-            elif dry_run:
-                log(f"Would harden {imgsync_path} Docker transfer permissions (Dry Run).", "APPLIED")
-                ok_count += 1
-            else:
-                if not os.path.exists(imgsync_path + ".orig"):
-                    shutil.copy2(imgsync_path, imgsync_path + ".orig")
-                new_is = is_src.replace(
-                    old_rsync_snippet,
-                    'chmod 0755 "$STAGE" "$STAGE/addons" "$STAGE/addons/docker" && chmod 0644 "$STAGE/$DST_REL"\n'
-                    '        ( cd "$STAGE" && rsync -a -R --chmod=D0755,F0644 -e "$SSHOPT" --info=progress2 "$DST_REL" "root@${SAT}:." 2>&1 )',
-                )
-                _atomic_write_text(imgsync_path, new_is, 0o755)
-                log(f"Hardened {imgsync_path} Docker sync against Satellite 0700 regression.", "APPLIED")
-                ok_count += 1
-        else:
-            ok_count += 1
-
-    # 13. Fix docker_image_watcher.sh legacy `chown pnet:pnet` -> `root:www-data` (Bug 22)
-    watcher_path = "/opt/unetlab/config_scripts/docker_image_watcher.sh"
-    if os.path.isfile(watcher_path):
-        w_src = open(watcher_path, "r", encoding="utf-8", errors="replace").read()
-        if "chown -R pnet:pnet" in w_src:
-            if check_mode:
-                log(f"{watcher_path} still references nonexistent pnet:pnet user (Bug 22 --check failed).", "WARN")
-                fail_count += 1
-            elif dry_run:
-                log(f"Would fix pnet:pnet ownership in {watcher_path} (Dry Run).", "APPLIED")
-                ok_count += 1
-            else:
-                if not os.path.exists(watcher_path + ".orig"):
-                    shutil.copy2(watcher_path, watcher_path + ".orig")
-                new_w = w_src.replace(
-                    "chown -R pnet:pnet \"$dirpath/\" 2>/dev/null || true",
-                    "chown -R root:www-data \"$dirpath/\" 2>/dev/null || true; chmod 0755 \"$dirpath/\" 2>/dev/null || true",
-                )
-                new_w = new_w.replace(
-                    "chown -R pnet:pnet \"$dirpath/\"",
-                    "chown -R root:www-data \"$dirpath/\" 2>/dev/null || true; chmod 0755 \"$dirpath/\" 2>/dev/null || true",
-                )
-                _atomic_write_text(watcher_path, new_w, 0o755)
-                subprocess.run(["systemctl", "try-restart", "pnetlab-docker-image-watcher.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-                log(f"Updated {watcher_path} to use root:www-data instead of nonexistent pnet:pnet.", "APPLIED")
-                ok_count += 1
-        else:
-            if not dry_run and not check_mode and shutil.which("systemctl"):
-                try:
-                    w_mtime = os.path.getmtime(watcher_path)
-                    ts_out = subprocess.check_output(
-                        ["systemctl", "show", "-p", "ActiveEnterTimestampMonotonic", "--value", "pnetlab-docker-image-watcher.service"],
-                        stderr=subprocess.DEVNULL, text=True, timeout=5
-                    ).strip()
-                    mono_ns = subprocess.check_output(["date", "+%s%N"], text=True, timeout=5).strip()
-                    # Compare wall clock ActiveEnterTimestamp via Python
-                    wt_out = subprocess.check_output(
-                        ["systemctl", "show", "-p", "ActiveEnterTimestamp", "--value", "pnetlab-docker-image-watcher.service"],
-                        stderr=subprocess.DEVNULL, text=True, timeout=5
-                    ).strip()
-                    if wt_out:
-                        svc_ts = float(subprocess.check_output(["date", "-d", wt_out, "+%s"], text=True, timeout=5).strip())
-                        if svc_ts < w_mtime:
-                            subprocess.run(["systemctl", "try-restart", "pnetlab-docker-image-watcher.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-                except Exception:
-                    pass
-            ok_count += 1
-
-    # 14. Fix Cat9Kv Doppler XML <port_count> mismatch with `seq 1 25` (Bug 28)
+    # 12. Fix Cat9Kv Doppler XML <port_count> mismatch with `seq 1 25` (Bug 28)
     cat9k_prep_fixed = 0
     cat9k_prep_dirty = []
     for c9_name in ("prep_cat9kvuadp.sh", "init_cat9kvuadp.sh", "prep_cat9kvq200.sh", "init_cat9kv.sh"):
@@ -1132,10 +1139,10 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
     else:
         ok_count += 1
 
-    # 15. Fix fix_iol_nvram.sh & recover_iol_nvram.sh 8.4.1 path handling (Bug 31)
+    # 13. Fix fix_iol_nvram.sh & recover_iol_nvram.sh 8.4.x path handling (Bug 31)
     fix_iol_script = (
         "#!/bin/bash\n"
-        "# Hardened by Azam-Patches (Bug 31): supports 8.4.1 /opt/unetlab/tmp/<session>/<node_session>/nvram_%05d\n"
+        "# Hardened by Azam/Patches (Bug 31): supports 8.4.x /opt/unetlab/tmp/<session>/<node_session>/nvram_%05d\n"
         "# as well as legacy /opt/unetlab/tmp/<pod>/<uuid>/<node_id>/nvram_%05d.\n"
         "if [ ${#} -ne 1 ]; then\n"
         "    echo 'ERROR: Must need a NVRAM file as argument.'\n"
@@ -1160,7 +1167,7 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
     )
     rec_iol_script = (
         "#!/bin/bash\n"
-        "# Hardened by Azam-Patches (Bug 31): supports 8.4.1 numeric session paths and legacy UUID paths.\n"
+        "# Hardened by Azam/Patches (Bug 31): supports 8.4.x numeric session paths and legacy UUID paths.\n"
         "LIST=$(find /opt/unetlab/tmp -name 'nvram_[0-9]*' 2>/dev/null)\n"
         "for NVRAM in $LIST; do\n"
         "    [ -f \"$NVRAM\" ] || continue\n"
@@ -1197,13 +1204,13 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
                     log(f"{iol_sp} uses legacy UUID-only tmp regex (Bug 31 --check failed).", "WARN")
                     fail_count += 1
                 elif dry_run:
-                    log(f"Would update {iol_sp} for 8.4.1 numeric session paths (Dry Run).", "APPLIED")
+                    log(f"Would update {iol_sp} for 8.4.x numeric session paths (Dry Run).", "APPLIED")
                     ok_count += 1
                 else:
                     if not os.path.exists(iol_sp + ".orig"):
                         shutil.copy2(iol_sp, iol_sp + ".orig")
                     _atomic_write_text(iol_sp, iol_desired, 0o755)
-                    log(f"Updated {iol_sp} for PNetLab 8.4.1 numeric session paths.", "APPLIED")
+                    log(f"Updated {iol_sp} for PNetLab 8.4.x numeric session paths.", "APPLIED")
                     ok_count += 1
             else:
                 ok_count += 1
@@ -1217,7 +1224,8 @@ def rollback(host_only=False):
     if not host_only:
         for root, _, files in os.walk(ROOT_DIR):
             low = root.lower()
-            if "azam-patches" in low or "pnet-azam-patches" in low or "azam-docs" in low:
+            parts = {p.lower() for p in os.path.normpath(root).split(os.sep)}
+            if "azam" in parts or "azam-patches" in low or "pnet-azam-patches" in low or "azam-docs" in low:
                 continue
             for f in files:
                 if f.endswith(".orig"):
@@ -1249,7 +1257,7 @@ def main():
         sys.exit(0 if ok else 1)
 
     print("=" * 65)
-    print("  PNET-GO Upstream-Compatible Hotfix & Patch Manager")
+    print("  PNETLab 8.4.6 Upstream-Compatible Hotfix & Patch Manager")
     print(f"  Working Directory: {ROOT_DIR} (host_only={host_only})")
     if check_mode:
         print("  MODE: Strict Check (Exits non-zero if any patch is missing)")

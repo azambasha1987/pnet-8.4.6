@@ -1,5 +1,5 @@
 [Unit]
-Description=PNET-GO Orphan Bridge, VXLAN, TAP & Dead-Session IOL Cleanup
+Description=PNETLab 8.4.6 Orphan Bridge, VXLAN, TAP & Dead-Session IOL Cleanup
 After=network.target pnetlab-execd.service
 
 [Service]

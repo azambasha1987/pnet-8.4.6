@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PNET-GO Automated Optimization & Platform Hardening Test Suite (30-Point Verification)
+PNETLab 8.4.6 Automated Optimization & Platform Hardening Test Suite (36-Point Verification)
 Validates hypervisor, kernel, network, database, boot hygiene, IOSv config preservation, cluster health, and self-healing layers.
 Author: Azam Basha (AzamLabs)
 """
@@ -292,7 +292,7 @@ def test_opt2_network_vhost_and_queues():
 
 
 def test_opt3_ksm_static_zero_pages():
-    """Test 3: Verify 8.4.1 native static KSM tuning and Zero Page Deduplication."""
+    """Test 3: Verify 8.4.x native static KSM tuning and Zero Page Deduplication."""
     advisor_file = "/sys/kernel/mm/ksm/advisor_mode"
     if os.path.isfile(advisor_file):
         with open(advisor_file, "r", encoding="utf-8") as f:
@@ -330,7 +330,7 @@ def test_opt3_ksm_static_zero_pages():
         with open(wrapper, "r", encoding="utf-8", errors="ignore") as wf:
             if "ksm-burst/trigger" not in wf.read():
                 return False, "pnet-qemu-wrapper missing ksm-burst/trigger signal"
-    return True, f"8.4.1 KSM static + boot-burst active (pages_to_scan={pages}, use_zero_pages=1)"
+    return True, f"8.4.x KSM static + boot-burst active (pages_to_scan={pages}, use_zero_pages=1)"
 
 
 def _get_host_role():
@@ -451,13 +451,13 @@ def test_opt6_arp_neighbor_table_scale():
 
 
 def test_opt7_vfs_cache_retention():
-    """Test 7: Verify VFS inode cache retention (vfs_cache_pressure=50) and 8.4.1 swappiness (<=10)."""
+    """Test 7: Verify VFS inode cache retention (vfs_cache_pressure=50) and 8.4.x swappiness (<=10)."""
     ok, out = run_cmd(["sysctl", "-n", "vm.vfs_cache_pressure"])
     if not ok or out != "50":
         return False, f"vm.vfs_cache_pressure is {out}, expected 50"
     ok_s, sw = run_cmd(["sysctl", "-n", "vm.swappiness"])
     if not ok_s or int(sw or 999) > 10:
-        return False, f"vm.swappiness is {sw}, expected <= 10 (8.4.1 99-pnetlab-perf.conf)"
+        return False, f"vm.swappiness is {sw}, expected <= 10 (8.4.x 99-pnetlab-perf.conf)"
 
     t0 = time.time()
     count = 0
@@ -848,12 +848,12 @@ def test_opt18_vios_noshut_and_config_scripts():
 
 
 def test_opt18_cluster_ui_and_sat_orphan_cleanup():
-    """Test 17: Verify 8.4.1 clusters island and satellite orphan cleanup."""
+    """Test 17: Verify 8.4.x clusters island and satellite orphan cleanup."""
     role = _get_host_role()
 
     islands = glob.glob("/opt/unetlab/html/themes/*/islands/js/clusters.*.js")
     if not islands:
-        return False, "8.4.1 clusters.*.js Svelte island missing"
+        return False, "8.4.x clusters.*.js Svelte island missing"
 
     orphan_py = "/usr/local/bin/pnet-sat-orphan-cleanup.py"
     if not os.path.isfile(orphan_py) or not os.access(orphan_py, os.X_OK):
@@ -870,7 +870,7 @@ def test_opt18_cluster_ui_and_sat_orphan_cleanup():
     if not ok_dry:
         return False, f"{' '.join(dry_args)} failed: {out_dry}"
 
-    return True, f"Role={role}: 8.4.1 clusters island and orphan cleanup ({'--master-safe' if role != 'satellite' else 'satellite'}) verified"
+    return True, f"Role={role}: 8.4.x clusters island and orphan cleanup ({'--master-safe' if role != 'satellite' else 'satellite'}) verified"
 
 
 def test_opt19_ise_virtio_and_template():
@@ -1573,8 +1573,10 @@ def test_opt25_imgsync_perms_and_telemetryd():
     if not os.path.isfile(imgsync):
         return False, f"{imgsync} missing"
     src = open(imgsync, "r", encoding="utf-8", errors="ignore").read()
-    if "--chmod=D0755,F0644" not in src or 'chmod 0755 "$STAGE"' not in src:
-        return False, f"{imgsync} missing Bug 21 --chmod=D0755,F0644 / stage chmod guard"
+    has_patch_guard = "--chmod=D0755,F0644" in src and 'chmod 0755 "$STAGE"' in src
+    has_native_dot = '"$STAGE/./$DST_REL"' in src
+    if not has_patch_guard and not has_native_dot:
+        return False, f"{imgsync} missing Bug 21 --chmod=D0755,F0644 / stage-dot rsync guard"
 
     # Mock rsync behavioral test verifying staging permissions do not produce 0700 dst_root
     if shutil.which("rsync"):
@@ -1612,15 +1614,15 @@ def test_opt25_imgsync_perms_and_telemetryd():
 
 
 def test_opt26_docker_watcher_and_execd_parity():
-    """Test 25: Verify docker_image_watcher.sh root:www-data fix & upstream config script parity (Bug 22)."""
+    """Test 25: Verify docker_image_watcher.sh ownership fix & upstream config script parity (Bug 22)."""
     watcher = "/opt/unetlab/config_scripts/docker_image_watcher.sh"
     if not os.path.isfile(watcher):
         return False, f"{watcher} missing"
     src = open(watcher, "r", encoding="utf-8", errors="ignore").read()
     if "chown -R pnet:pnet" in src:
         return False, f"{watcher} still uses nonexistent pnet:pnet user (Bug 22)"
-    if "chown -R root:www-data" not in src:
-        return False, f"{watcher} missing root:www-data ownership rule"
+    if "chown -R root:www-data" not in src and "pnet-host-tuning" not in src:
+        return False, f"{watcher} missing root:www-data rule or 8.4.6 pnet-host-tuning delegate"
 
     pkg_ov = "/usr/local/lib/pnet-azam-patches/overlays"
     if os.path.isdir(pkg_ov):
@@ -1635,7 +1637,7 @@ def test_opt26_docker_watcher_and_execd_parity():
 
 
 def test_opt27_templates_prep_and_iol_nvram():
-    """Test 26: Verify vios/ftd7/cat9k*/asav/docker templates, cat9k prep XML & 8.4.1 IOL NVRAM scripts (Bugs 24,28,29,30,31)."""
+    """Test 26: Verify vios/ftd7/cat9k*/asav/docker templates, cat9k prep XML & 8.4.x IOL NVRAM scripts (Bugs 24,28,29,30,31)."""
     try:
         import yaml as _yaml
     except ImportError:
@@ -1694,9 +1696,9 @@ def test_opt27_templates_prep_and_iol_nvram():
             return False, f"{ip} missing or not executable"
         isrc = open(ip, "r", encoding="utf-8", errors="ignore").read()
         if "[0-9]+/[0-9]+/nvram_" not in isrc and "([0-9]+/[0-9]+|" not in isrc:
-            return False, f"{ip} missing 8.4.1 numeric /tmp/<session>/<node_session> regex (Bug 31)"
+            return False, f"{ip} missing 8.4.x numeric /tmp/<session>/<node_session> regex (Bug 31)"
 
-    return True, "Templates (vios/ftd7/asav/cat9k/docker), cat9k XML port_count & 8.4.1 IOL NVRAM scripts verified"
+    return True, "Templates (vios/ftd7/asav/cat9k/docker), cat9k XML port_count & 8.4.x IOL NVRAM scripts verified"
 
 
 def test_opt28_sanitizer_v11_and_master_orphan_reaper():
@@ -2077,10 +2079,10 @@ def test_opt37_native_panels_universal_fixes():
 TESTS = [
     ("Optimization 1: Storage & Disk I/O Wrapper & Diversions", test_opt1_qemu_wrapper_transformation),
     ("Optimization 2: Network Datapath & Bridge Offload", test_opt2_network_vhost_and_queues),
-    ("Optimization 3: Upstream 8.4.1 Static KSM & Zero Pages", test_opt3_ksm_static_zero_pages),
+    ("Optimization 3: Upstream 8.4.x Static KSM & Zero Pages", test_opt3_ksm_static_zero_pages),
     ("Optimization 4: Lab Ingestion Watcher & Timer", test_opt5_automated_ingestion_watcher),
     ("Optimization 5: ARP Neighbor Table Scale", test_opt6_arp_neighbor_table_scale),
-    ("Optimization 6: VFS Cache & 8.4.1 Swappiness Retention", test_opt7_vfs_cache_retention),
+    ("Optimization 6: VFS Cache & 8.4.x Swappiness Retention", test_opt7_vfs_cache_retention),
     ("Optimization 7: Guacamole Low-Latency Daemon", test_opt8_guacamole_console),
     ("Optimization 8: Engine Database & WAL Ownership", test_opt9_engine_database_and_perms),
     ("Optimization 9: Docker Log Rotation & Overlay2", test_opt10_docker_logging_and_storage),
@@ -2091,7 +2093,7 @@ TESTS = [
     ("Optimization 14: LVM /dev/nbd Isolation & Role Services", test_opt16_lvm_nbd_isolation_and_role_hygiene),
     ("Optimization 15: Boot Coredump, Apport & OVF Guards", test_opt17_boot_coredump_apport_ovfstartup),
     ("Optimization 16: IOSv No-Shutdown & Config Scripts Integrity", test_opt18_vios_noshut_and_config_scripts),
-    ("Optimization 17: 8.4.1 Cluster UI & Sat Orphan Cleanup", test_opt18_cluster_ui_and_sat_orphan_cleanup),
+    ("Optimization 17: 8.4.x Cluster UI & Sat Orphan Cleanup", test_opt18_cluster_ui_and_sat_orphan_cleanup),
     ("Optimization 18: Cisco ISE VirtIO Initramfs & Template", test_opt19_ise_virtio_and_template),
     ("Optimization 19: SD-WAN Templates, Wrapper & Config Scripts", test_opt20_sdwan_optimization),
     ("Optimization 20: WLC/AP/WiFi Tuning, Wrapper & Lock Debounce", test_opt21_wlc_and_ap_optimization),
@@ -2100,7 +2102,7 @@ TESTS = [
     ("Optimization 23: pnet0 ebtables Gateway & DHCP Guard (Bug 15)", test_opt24_ebtables_gw_guard),
     ("Optimization 24: pnet-imgsync 0755 & Telemetry DB Health (Bug 21)", test_opt25_imgsync_perms_and_telemetryd),
     ("Optimization 25: Docker Watcher Chown & Config Parity (Bug 22)", test_opt26_docker_watcher_and_execd_parity),
-    ("Optimization 26: Templates, Cat9k XML & 8.4.1 IOL NVRAM (Bugs 24-31)", test_opt27_templates_prep_and_iol_nvram),
+    ("Optimization 26: Templates, Cat9k XML & 8.4.x IOL NVRAM (Bugs 24-31)", test_opt27_templates_prep_and_iol_nvram),
     ("Optimization 27: Sanitizer v11 VTP/Lock GC & Master IOL Reaper", test_opt28_sanitizer_v11_and_master_orphan_reaper),
     ("Optimization 28: Pending Device Templates & Wrapper Flags", test_opt29_pending_templates_and_wrapper),
     ("Optimization 29: Splunk 9.4 PNetLab Root/iproute2 Image", test_opt30_splunk_pnet_readiness),
@@ -2116,7 +2118,7 @@ TESTS = [
 
 def main():
     print("=" * 78)
-    print(f" PNET-GO {len(TESTS)}-POINT OPTIMIZATION & PLATFORM HARDENING VERIFICATION SUITE")
+    print(f" PNETLab 8.4.6 {len(TESTS)}-POINT OPTIMIZATION & PLATFORM HARDENING VERIFICATION SUITE")
     print("=" * 78)
     passed = 0
     for name, fn in TESTS:
