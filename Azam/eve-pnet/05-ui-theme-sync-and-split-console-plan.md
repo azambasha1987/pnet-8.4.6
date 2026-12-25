@@ -4,7 +4,7 @@
 1. **Full Light / Dark / Solarized Light Theme Sync** across all `eve-pnet` modals, cards, inputs, drawers, and toolbars.
 2. **Resizable IDE-Style Split Console Panes** (draggable horizontal/vertical resize gutters with `62% | 38%` live ratio HUD, OS color-coded tab chips, active pane focus border, per-pane **`⤢` Maximize/Restore**, and non-overlapping slide-in **Smart Filter** side dock).
 
-**Reference Mockup:** [ui_theme_sync_and_split_console_mockup_1798083277549.jpg](file:///C:/Users/azamb/.gemini/antigravity/brain/12d7a223-c806-439d-b329-5873148cfa03/ui_theme_sync_and_split_console_mockup_1798083277549.jpg)  
+**Verification Baseline:** [test-hud-e2e.py](file:///E:/pnet-8.4.6/Azam/eve-pnet/test-hud-e2e.py) (`D1 Theme Sync + Split Console CDP`)  
 **Architecture:** **100% Pure Vanilla ES2022 JS + CSS** inside `Azam/eve-pnet/ui/` (**`0` new Go endpoints, `0 MB` permanent server RAM, `0.0%` server CPU**), zero disk edits to `Azam/Patches/`, `lab-shell.*.js`, or `index.html`.
 
 ---
@@ -107,4 +107,4 @@ All console workspace improvements live inside `eve-pnet/ui/console-ext/split-wo
 * Drive real Chrome CDP against multi-router HTML5 consoles on `https://192.168.1.23`:
   - Open `1x2` / `1+2` split view (`spine-s1` + `leaf-s2` + `Capture`), drag split gutter to `62% | 38%`, maximize `spine-s1` via `⤢`, send CLI command, restore `Esc`, open docked `Smart Filter` -> assert **`0` WebSocket drops**, intact live prompt, and `0 px` drawer overlap.
   - Switch across **Dark**, **Light**, and **Solarized Light** themes on lab & main pages and export verified live screenshots into a Desktop verification folder.
-  - Update [Desktop-SAT-Jan1-Runbook.md](file:///C:/Users/azamb/Desktop/Desktop-SAT-Jan1-Runbook.md) + release archive after completion.
+  - Runbook & cluster verification notes kept in `Azam/Docs/` ([Offline Install.docx](file:///E:/pnet-8.4.6/Azam/Docs/Offline%20Install.docx)).

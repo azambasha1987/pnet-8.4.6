@@ -486,6 +486,10 @@ def verify_and_fallback_config_put(
 
 
 if __name__ == "__main__":
+    if any(a in ("-h", "--help") for a in sys.argv[1:]):
+        print((__doc__ or "").strip())
+        print("Usage: python3 vios_config_normalizer.py <config-file> [...]")
+        sys.exit(0)
     rc = 0
     for arg in sys.argv[1:]:
         if os.path.isfile(arg):

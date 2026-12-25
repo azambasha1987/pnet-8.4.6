@@ -51,7 +51,7 @@ func TestAuthenticateTTLAndBoundedCache(t *testing.T) {
 	defer srv.Close()
 
 	c := NewClient(srv.URL, filepath.Join(t.TempDir(), "policy.json"))
-	req := httptest.NewRequest(http.MethodGet, "/api/ext/configsets", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/ext/logicalmap", nil)
 	req.Header.Set("Cookie", "token=abc123")
 
 	for i := 0; i < 3; i++ {

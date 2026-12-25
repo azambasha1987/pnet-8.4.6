@@ -1,5 +1,5 @@
 /* pnetlab-bgp-waterfall-enhancements.js — Universal BGP Best-Path Finder Fixes & Enhancements
- * Maintained in Azam-Patches/ for any PNetLab VM (Dark, Light, Solarized Light, Nord, Catppuccin,
+ * Maintained in Azam/Patches/ for any PNetLab VM (Dark, Light, Solarized Light, Nord, Catppuccin,
  * High Contrast, standalone or cluster, Chrome & Firefox, any .deb release).
  * Fixes:
  *   - BW-BUG-04 / BW-V2-BUG-03: z-index >= 100095, theme-var Light & Solarized Light contrast

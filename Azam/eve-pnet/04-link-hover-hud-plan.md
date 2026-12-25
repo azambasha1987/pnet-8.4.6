@@ -8,7 +8,7 @@
 
 ## 1. Visual Design (Compact 4E-4 Locked)
 
-Reference mockup: [link_hover_4e_compact_full_details.png](file:///C:/Users/azamb/.gemini/antigravity/brain/12d7a223-c806-439d-b329-5873148cfa03/link_hover_4e_compact_full_details.png) (`COMPACT 4E-4`)
+Target layout specification: `COMPACT 4E-4` (verified in [link-hover.js](file:///E:/pnet-8.4.6/Azam/eve-pnet/ui/lab-ext/link-hover.js) and [test-hud-e2e.py](file:///E:/pnet-8.4.6/Azam/eve-pnet/test-hud-e2e.py))
 
 ```text
 ▲ 🟢 spine-s1 [M]       eth1/2

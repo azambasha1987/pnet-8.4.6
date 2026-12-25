@@ -9,7 +9,10 @@ import base64
 import glob
 import importlib.util
 import os
-import pwd
+try:
+    import pwd
+except ImportError:
+    pwd = None
 import re
 import shutil
 import subprocess
@@ -825,13 +828,20 @@ def test_opt18_vios_noshut_and_config_scripts():
                 if kind == "l2" and "no shutdown" in mt.stdout:
                     return False, "createdosdisk.sh unexpectedly altered viosl2 ios_config.txt"
 
-    # Verify all config_*.py scripts guard against unbounded bare-except EOF spin in while var == -1 loops
+    # Verify all config_*.py & wrconf_*.py scripts guard against unbounded EOF spin in while loops
     # and compile with zero Python 3.12+ SyntaxWarnings.
     import warnings as _warn
-    for cfg_p in glob.glob("/opt/unetlab/config_scripts/config_*.py"):
+    for cfg_p in sorted(
+        glob.glob("/opt/unetlab/config_scripts/config_*.py")
+        + glob.glob("/opt/unetlab/config_scripts/wrconf_*.py")
+    ):
         with open(cfg_p, "r", encoding="utf-8", errors="ignore") as f:
             csrc = f.read()
-        if "pexpect" in csrc and re.search(r"^[ \t]*while[ \t]+([A-Za-z_]\w*)[ \t]*==[ \t]*-1[ \t]*:[\s\S]{1,500}?^[ \t]*except[ \t]*:\s*\n[ \t]*\1[ \t]*=[ \t]*-1\b", csrc, re.M):
+        if "pexpect" in csrc and re.search(
+            r"^[ \t]*while[ \t]+([A-Za-z_]\w*)[ \t]*(?:==[ \t]*-1|in[ \t]*\([ \t]*-1[ \t]*,[^)]+\))[ \t]*:[\s\S]{1,500}?^[ \t]*except[ \t]*:\s*\n[ \t]*\1[ \t]*=[ \t]*-1\b",
+            csrc,
+            re.M,
+        ):
             return False, f"{cfg_p} still contains unbounded bare-except pexpect.EOF spin loop"
         with _warn.catch_warnings(record=True) as wlist:
             _warn.simplefilter("always", SyntaxWarning)
@@ -2052,7 +2062,7 @@ TESTS = [
     ("Optimization 23: pnet0 ebtables Gateway & DHCP Guard (Bug 15)", test_opt24_ebtables_gw_guard),
     ("Optimization 24: Telemetry DB Health", test_opt25_telemetryd_health),
     ("Optimization 25: Config Scripts Overlay Parity", test_opt26_config_scripts_parity),
-    ("Optimization 26: Templates, Cat9k XML & 8.4.x IOL NVRAM (Bugs 24-31)", test_opt27_templates_prep_and_iol_nvram),
+    ("Optimization 26: Templates, Cat9k XML & 8.4.x IOL NVRAM (Bugs 21, 25-28)", test_opt27_templates_prep_and_iol_nvram),
     ("Optimization 27: Sanitizer v11 VTP/Lock GC & Master IOL Reaper", test_opt28_sanitizer_v11_and_master_orphan_reaper),
     ("Optimization 28: Pending Device Templates & Wrapper Flags", test_opt29_pending_templates_and_wrapper),
     ("Optimization 29: Splunk 9.4 PNetLab Root/iproute2 Image", test_opt30_splunk_pnet_readiness),
@@ -2067,6 +2077,10 @@ TESTS = [
 
 
 def main():
+    if any(a in ("-h", "--help") for a in sys.argv[1:]):
+        print(__doc__.strip())
+        print("Usage: python3 test-suite.py [--help]")
+        return 0
     print("=" * 78)
     print(f" PNETLab 8.4.6 {len(TESTS)}-POINT OPTIMIZATION & PLATFORM HARDENING VERIFICATION SUITE")
     print("=" * 78)

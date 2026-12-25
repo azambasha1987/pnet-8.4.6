@@ -78,12 +78,15 @@ def _atomic_write_text(target_path, content, st_stat=None):
     os.replace(tmp_path, target_path)
 
 
-def _discover_targets(explicit_paths=None):
+def _discover_targets(explicit_paths=None, root="/"):
     if explicit_paths:
         return [p for p in explicit_paths if os.path.isfile(p)]
     seen = set()
     targets = []
-    for pattern in LAB_SHELL_GLOBS:
+    globs = LAB_SHELL_GLOBS if root == "/" else [
+        os.path.join(root, p.lstrip("/")) for p in LAB_SHELL_GLOBS
+    ]
+    for pattern in globs:
         for path in sorted(glob.glob(pattern)):
             name = os.path.basename(path)
             if name.endswith(".orig") or ".tmp." in name:
@@ -198,7 +201,11 @@ def update_theme_index(bundles, dry_run=False, check_mode=False):
             continue
 
         if new_content == content:
-            log(f"{os.path.relpath(idx_path, '/opt/unetlab/html')}: lab-shell cache-buster ?v={ver_label} already set.", "FIXED")
+            try:
+                disp = os.path.relpath(idx_path, os.path.join(os.path.dirname(os.path.dirname(idx_path))))
+            except ValueError:
+                disp = idx_path
+            log(f"{disp}: lab-shell cache-buster ?v={ver_label} already set.", "FIXED")
             continue
 
         if check_mode:
@@ -221,7 +228,7 @@ def update_theme_index(bundles, dry_run=False, check_mode=False):
     return updated_ok
 
 
-def rollback(bundles):
+def rollback(bundles, root="/"):
     restored = 0
     for bpath in bundles:
         backup = bpath + ".orig"
@@ -234,7 +241,10 @@ def rollback(bundles):
             log(f"Restored {bpath} from .orig backup.", "INFO")
             restored += 1
 
-    for pattern in THEME_INDEX_GLOBS:
+    globs = THEME_INDEX_GLOBS if root == "/" else [
+        os.path.join(root, p.lstrip("/")) for p in THEME_INDEX_GLOBS
+    ]
+    for pattern in globs:
         for idx_path in sorted(glob.glob(pattern)):
             if not os.path.isfile(idx_path):
                 continue
@@ -255,19 +265,27 @@ def rollback(bundles):
 
 
 def main():
-    args = sys.argv[1:]
-    check_mode = "--check" in args
-    dry_run = "--dry-run" in args
-    rollback_mode = "--rollback" in args
-    explicit = [a for a in args if not a.startswith("-")]
+    import argparse
+    ap = argparse.ArgumentParser(description="Patch PNETLab 8.4.6 lab-shell console tab names")
+    ap.add_argument("--check", action="store_true")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--rollback", action="store_true")
+    ap.add_argument("--root", default="/")
+    ap.add_argument("explicit", nargs="*")
+    ns = ap.parse_args()
 
-    bundles = _discover_targets(explicit)
+    check_mode = ns.check
+    dry_run = ns.dry_run
+    rollback_mode = ns.rollback
+    explicit = ns.explicit
+
+    bundles = _discover_targets(explicit, root=ns.root)
     if not bundles:
         log("No matching lab-shell.*.js bundle found under /opt/unetlab/html/themes/.", "WARN")
         sys.exit(1 if check_mode else 0)
 
     if rollback_mode:
-        sys.exit(0 if rollback(bundles) else 1)
+        sys.exit(0 if rollback(bundles, root=ns.root) else 1)
 
     all_ok = True
     cache_bust_bundles = []

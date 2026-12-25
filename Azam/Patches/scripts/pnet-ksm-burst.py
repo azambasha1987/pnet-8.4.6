@@ -7,7 +7,10 @@ static settings (2000 pages / 20ms) once boot settles to prevent sustained
 ksmd CPU overhead on large topologies like NX-OSv9k.
 """
 
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 import os
 import re
 import signal
@@ -188,7 +191,10 @@ def get_trigger_mtime():
 
 
 def main():
-    if not os.path.isdir(KSM_DIR):
+    if any(a in ("-h", "--help") for a in sys.argv[1:]):
+        print((__doc__ or "").strip())
+        return 0
+    if not os.path.isdir(KSM_DIR) or fcntl is None:
         return 0
 
     signal.signal(signal.SIGTERM, _handle_sig)

@@ -25,8 +25,8 @@
 2. **Eye-Comfort Tuning on Approved Skins (`S1`–`S3`):**
    - Softened border opacities (`rgba(..., 0.20)` instead of harsh neon outlines), lowered peak text brightness from `#ffffff` glare to restful `#f3f4f6` / warm cream tint, and calibrated bar fill contrast for zero eye fatigue.
 3. **100% Native Selection Inside `Platform → System → Themes`:**
-   - All 5 theme cards (`S1`–`S5`) mount cleanly inside `.theme-grid` next to the 8 stock themes.
-   - Clicking `S1`–`S5` activates that matched **Login Screen + Dashboard + Canvas + Console** skin across all pages (`localStorage` + optional `/api/ext/appearance/skin`).
+   - All 5 theme cards (`S1`–`S5`) mount cleanly inside `.theme-card .theme-options` next to the 8 stock themes.
+   - Clicking `S1`–`S5` activates that matched **Login Screen + Dashboard + Canvas + Console** skin across all pages via browser `localStorage` (`pnq.azam.skin`).
    - Clicking any of the **8 built-in stock themes** clears `data-azam-skin` instantly, leaving stock PNetLab 100% untouched.
 
 ---

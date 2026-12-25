@@ -54,9 +54,9 @@
 
 ## 3. Verification Plan (Zero Manual Testing Needed)
 1. **Offline Dry Suite (`scratch/test_ov_dry.py`):**
-   - Sandbox test against extracted `lab-shell.Dbu48uSd.js` (`8.4.6`) / `lab-shell.BB9UCeDV.js` (`8.4.1`), `pnet_routeoverlay.py`, `pnet_topomap.py`, `pnetlab-topology-overlay.css`, and `index.html`: pre `--check` != 0 -> apply -> `--check` == 0 -> preserve `?v=azam3` & `?v=azampi1` -> `--rollback` restores exact SHA-256 hashes.
+   - Sandbox test against extracted `lab-shell.Dbu48uSd.js` (`8.4.6resolute1`), `pnet_routeoverlay.py`, `pnet_topomap.py`, `pnetlab-topology-overlay.css`, and `index.html`: pre `--check` != 0 -> apply -> `--check` == 0 -> preserve `?v=azam3` & `?v=azampi1` -> `--rollback` restores exact SHA-256 hashes.
    - Run `pnet_topomap.py` and `pnet_routeoverlay.py` built-in self-tests + new unit tests for **parallel OSPF/BGP/EIGRP links (`Gi0/1` cost 10 vs `Gi0/2` cost 10 ECMP & `Gi0/2` cost 100)**, **EOS & FRR `show ip ospf interface brief`**, **FRR/IPv6 `show ip route`**, and **clustered/multi-node `annotate_ospf_rib`**.
    - Offline Chrome CDP DOM test validating `.pnq-ov-panel` top clearance (`top >= 58`), Light-theme contrast, Prefix/Protocol live search filtering, `Copy MD` / `Export JSON`, and SPF Distance drawer.
 2. **Deploy & Live Verify (`R9-Master` `192.168.1.23` & `R7-SAT` `192.168.1.18`):**
    - Deploy cleanly via `apply-eve-pnet.sh --quiesce-ingress` -> `apply-fixes.sh --host-only` -> `--check` -> `--reconcile`.
-   - Live Chrome CDP check on `192.168.1.23` verifying `.pnq-ov-panel` clears `.pnq-undo-bar` & `#pnq-nh-pill` (`panelRect.top >= 58`, `×` button clickable!), prefix filter bar, Dark & Light snapshots saved to Desktop (`C:\Users\azamb\Desktop\Azam-Patches-OV-Snapshots\`), and zero leaked temporary labs.
+   - Live Chrome CDP check on `192.168.1.23` verifying `.pnq-ov-panel` clears `.pnq-undo-bar` & `#pnq-nh-pill` (`panelRect.top >= 58`, `×` button clickable!), prefix filter bar, Dark & Light snapshots saved to Desktop (`Azam_Patches_OV_Snapshots`), and zero leaked temporary labs.

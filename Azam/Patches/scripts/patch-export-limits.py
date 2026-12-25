@@ -419,6 +419,9 @@ def rollback(binary_path=TARGET_BINARY):
 
 
 def main():
+    if any(a in ("-h", "--help") for a in sys.argv[1:]):
+        print((__doc__ or "").strip())
+        sys.exit(0)
     check_mode = "--check" in sys.argv
     dry_run = check_mode or ("--dry-run" in sys.argv)
     do_rollback = "--rollback" in sys.argv

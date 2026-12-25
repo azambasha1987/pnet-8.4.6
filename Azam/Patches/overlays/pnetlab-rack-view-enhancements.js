@@ -1,5 +1,5 @@
 /* pnetlab-rack-view-enhancements.js — Universal Rack View Fixes & Enhancements for Any PNetLab VM.
- * Maintained in Azam-Patches/ for Dark, Light, Solarized Light, Nord, Catppuccin & High-Contrast themes,
+ * Maintained in Azam/Patches/ for Dark, Light, Solarized Light, Nord, Catppuccin & High-Contrast themes,
  * standalone or clustered, Chrome & Firefox, any .deb release.
  * Fixes:
  *   - RK-BUG-01 / RK-V2-BUG-01: z-index >= 100095, top >= 58px chrome clearance, Esc close, Maximize,

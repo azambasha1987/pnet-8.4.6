@@ -1,5 +1,5 @@
 /* pnetlab-network-watcher-enhancements.js — Universal UI Fixes & Telemetry Enhancements
- * Maintained in Azam-Patches/ for any PNetLab VM (standalone or cluster, any theme).
+ * Maintained in Azam/Patches/ for any PNetLab VM (standalone or cluster, any theme).
  * Fixes: quickbar/sidebar clearance, 2-row readable IP filter grid, button contrast,
  * ECMP/tab-close lifecycle; Adds: Quick Bundles, Live Active Flows (1-WAY, inline sample,
  * alarms, VLAN/DSCP/DROP badges, 15s sparkline, PPS<->Kbps, Inspect, Search/Sort),

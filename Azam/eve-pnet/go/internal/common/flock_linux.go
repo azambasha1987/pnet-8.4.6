@@ -10,7 +10,7 @@ import (
 )
 
 // LabFlock holds an advisory exclusive flock on <lab.unl>.lock.flock,
-// matching pnetlab-webd and Azam-Patches/scripts/sanitize-labs.py.
+// matching pnetlab-webd and Azam/Patches/scripts/sanitize-labs.py.
 type LabFlock struct {
 	f *os.File
 }

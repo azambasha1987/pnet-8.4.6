@@ -1,5 +1,5 @@
 /* pnetlab-protocol-inspector-enhancements.js — Universal Protocol Inspector Fixes & Enhancements
- * Maintained in Azam-Patches/ for any PNetLab VM (standalone or cluster, any theme, future .deb safe).
+ * Maintained in Azam/Patches/ for any PNetLab VM (standalone or cluster, any theme, future .deb safe).
  * Fixes: toolbar clipping of Close(×)/Pause/Clear/Ghost on narrow/600px modals (PI-BUG-01),
  * quickbar drag overlap & pagehide sendBeacon teardown (PI-BUG-05).
  * Adds: interface pair labels R1 (e0/0), Hide Heartbeats & event search, Copy Markdown /

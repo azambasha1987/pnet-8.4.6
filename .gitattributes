@@ -1,6 +1,7 @@
 # Ensure Linux scripts and text files always retain LF line endings
 *.sh text eol=lf
 *.py text eol=lf
+*.go text eol=lf
 *.sql text eol=lf
 *.json text eol=lf
 *.md text eol=lf
@@ -11,6 +12,7 @@
 *.service text eol=lf
 *.timer text eol=lf
 *.js text eol=lf
+*.css text eol=lf
 *.html text eol=lf
 *.txt text eol=lf
 .gitignore text eol=lf
@@ -19,5 +21,7 @@ SHA256SUMS text eol=lf
 pnetlab-debs/Packages text eol=lf
 pnetlab-debs/Release text eol=lf
 *wrapper* text eol=lf
-pnet-azam-selfheal text eol=lf
+*selfheal* text eol=lf
+*mac-hook* text eol=lf
+*99-*-patches text eol=lf
 pnet-rrsync text eol=lf

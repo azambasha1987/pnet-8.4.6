@@ -1,5 +1,5 @@
 /* pnetlab-topology-overlays-enhancements.js — Universal Topology Overlays Fixes & Enhancements
- * Maintained in Azam-Patches/ for any PNetLab VM (Dark, Light, Solarized Light & High-Contrast themes,
+ * Maintained in Azam/Patches/ for any PNetLab VM (Dark, Light, Solarized Light & High-Contrast themes,
  * standalone or cluster, Chrome & Firefox, any .deb release).
  * Fixes:
  *   - OV-BUG-01 / OV-V2-BUG-03: top >= 58px clearance, viewport clamp, Maximize & Escape close

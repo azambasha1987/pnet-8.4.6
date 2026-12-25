@@ -971,12 +971,16 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
                 log(f"Hardened {sat_join} (rrsync={need_rrsync}, azam_selfheal={need_azam_sh}, eve_selfheal={need_eve_sh}).", "APPLIED")
                 ok_count += 1
 
-    # 10. Harden all /opt/unetlab/config_scripts/config_*.py against 100% CPU pexpect.EOF spin loops
+    # 10. Harden all /opt/unetlab/config_scripts/{config,wrconf}_*.py against 100% CPU pexpect.EOF spin loops
     cfg_dir = "/opt/unetlab/config_scripts"
     if os.path.isdir(cfg_dir):
         patched_cfgs = []
         dirty_cfgs = []
-        for cfg_path in sorted(glob.glob(os.path.join(cfg_dir, "config_*.py"))):
+        cfg_targets = sorted(
+            glob.glob(os.path.join(cfg_dir, "config_*.py"))
+            + glob.glob(os.path.join(cfg_dir, "wrconf_*.py"))
+        )
+        for cfg_path in cfg_targets:
             try:
                 with open(cfg_path, "r", encoding="utf-8", errors="ignore") as fp:
                     src = fp.read()
@@ -991,7 +995,10 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
             has_time_mod = bool(re.search(r"\btime\b", src))
             while idx < len(lines):
                 line = lines[idx]
-                m_w = re.match(r"^([ \t]*)while[ \t]+([A-Za-z_]\w*)[ \t]*==[ \t]*-1[ \t]*:[ \t]*\r?\n?$", line)
+                m_w = re.match(
+                    r"^([ \t]*)while[ \t]+([A-Za-z_]\w*)[ \t]*(?:==[ \t]*-1|in[ \t]*\([ \t]*-1[ \t]*,[^)]+\))[ \t]*:[ \t]*\r?\n?$",
+                    line,
+                )
                 if not m_w:
                     out_lines.append(line)
                     idx += 1
@@ -1002,6 +1009,7 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
                 block_text = []
                 exc_idx = None
                 assign_idx = None
+                exc_is_timeout = False
                 while j < len(lines):
                     cur = lines[j]
                     stripped = cur.strip()
@@ -1009,13 +1017,18 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
                         cur_indent = len(cur[:len(cur) - len(cur.lstrip(" \t"))].expandtabs(4))
                         if cur_indent <= w_indent:
                             break
-                    m_exc = re.match(r"^([ \t]*)except[ \t]*:[ \t]*(?:#.*)?\r?\n?$", cur)
+                    m_exc = re.match(
+                        r"^([ \t]*)except(?:[ \t]+pexpect(?:\.exceptions)?\.TIMEOUT)?[ \t]*:[ \t]*(?:#.*)?\r?\n?$",
+                        cur,
+                    )
                     if m_exc and j + 1 < len(lines):
                         nxt = lines[j + 1]
+                        is_to = "TIMEOUT" in cur
                         m_ass = re.match(rf"^([ \t]*){re.escape(var_name)}[ \t]*=[ \t]*-1[ \t]*(?:#.*)?\r?\n?$", nxt)
-                        if m_ass:
+                        if is_to or m_ass:
                             exc_idx = j
                             assign_idx = j + 1
+                            exc_is_timeout = is_to and not m_ass
                             break
                     block_text.append(cur)
                     j += 1
@@ -1026,15 +1039,24 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
                     e_ind = re.match(r"^([ \t]*)", lines[exc_idx]).group(1)
                     a_ind = re.match(r"^([ \t]*)", lines[assign_idx]).group(1)
                     sleep_line = f"{a_ind}time.sleep(0.2)\n" if has_time_mod else ""
-                    repl_block = (
-                        f"{e_ind}except pexpect.EOF:\n"
-                        f"{a_ind}return False\n"
-                        f"{e_ind}except Exception:\n"
-                        f"{a_ind}if not {h_obj}.isalive():\n"
-                        f"{a_ind}    return False\n"
-                        f"{a_ind}{var_name} = -1\n"
-                        f"{sleep_line}"
-                    )
+                    if exc_is_timeout:
+                        repl_block = (
+                            f"{e_ind}except pexpect.EOF:\n"
+                            f"{a_ind}return False\n"
+                            f"{lines[exc_idx]}"
+                            f"{lines[assign_idx]}"
+                            f"{sleep_line}"
+                        )
+                    else:
+                        repl_block = (
+                            f"{e_ind}except pexpect.EOF:\n"
+                            f"{a_ind}return False\n"
+                            f"{e_ind}except Exception:\n"
+                            f"{a_ind}if not {h_obj}.isalive():\n"
+                            f"{a_ind}    return False\n"
+                            f"{a_ind}{var_name} = -1\n"
+                            f"{sleep_line}"
+                        )
                     out_lines.append(line)
                     out_lines.extend(block_text)
                     out_lines.append(repl_block)
@@ -1062,7 +1084,7 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
                     patched_cfgs.append(os.path.basename(cfg_path))
 
         if dirty_cfgs:
-            msg = f"{len(dirty_cfgs)} config_*.py script(s) still contain unbounded EOF spin loops ({', '.join(dirty_cfgs[:5])})"
+            msg = f"{len(dirty_cfgs)} config_*/wrconf_* script(s) still contain unbounded EOF spin loops ({', '.join(dirty_cfgs[:5])})"
             if check_mode:
                 log(f"{msg} (--check failed).", "WARN")
                 fail_count += 1
