@@ -9,7 +9,10 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"eve-pnet/internal/auth"
 )
@@ -168,5 +171,114 @@ func TestProxyInjectsLabTopologyAndStripsConditionalHeaders(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), LoaderTag) {
 		t.Fatalf("expected LoaderTag injected on /lab/topology, got %q", rec.Body.String())
+	}
+}
+
+func TestProxySingleflightCoalescesReadPolls(t *testing.T) {
+	var hits atomic.Int32
+	gate := make(chan struct{})
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		<-gate
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"code":200,"status":"success"}`)
+	}))
+	defer up.Close()
+
+	prx, err := New(up.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req := httptest.NewRequest(http.MethodGet, "https://localhost/api/labs/session/linkstats", nil)
+			req.Header.Set("Cookie", "pnetlab_session=abc")
+			rec := httptest.NewRecorder()
+			prx.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"success"`) {
+				t.Errorf("unexpected response: code=%d body=%q", rec.Code, rec.Body.String())
+			}
+		}()
+	}
+	time.Sleep(40 * time.Millisecond)
+	close(gate)
+	wg.Wait()
+	if hits.Load() != 1 {
+		t.Fatalf("expected singleflight to coalesce 4 simultaneous polls into 1 upstream call, got %d", hits.Load())
+	}
+}
+
+func TestProxyNodeEditSyncHookAndWriteSerialization(t *testing.T) {
+	var inFlight, maxConcurrent atomic.Int32
+	var events []string
+	var evMu sync.Mutex
+	record := func(ev string) {
+		evMu.Lock()
+		events = append(events, ev)
+		evMu.Unlock()
+	}
+
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cur := inFlight.Add(1)
+		for {
+			prev := maxConcurrent.Load()
+			if cur <= prev || maxConcurrent.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+		inFlight.Add(-1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"code":200}`)
+	}))
+	defer up.Close()
+
+	prx, err := New(up.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prx.Hooks.OnNodeEditSync = func() { record("sync-hook-done") }
+	teardownDone := make(chan struct{}, 1)
+	prx.Hooks.OnLabTeardown = func() {
+		record("teardown-hook-done")
+		select {
+		case teardownDone <- struct{}{}:
+		default:
+		}
+	}
+
+	// Sequential write serialization check + synchronous hook before returning to caller
+	var wg sync.WaitGroup
+	for _, p := range []string{"/api/labs/session/nodes/edit", "/api/labs/session/nodes/edit"} {
+		wg.Add(1)
+		go func(path string) {
+			defer wg.Done()
+			req := httptest.NewRequest(http.MethodPost, "https://localhost"+path, strings.NewReader(`{}`))
+			req.Header.Set("Cookie", "pnetlab_session=lab1")
+			rec := httptest.NewRecorder()
+			prx.ServeHTTP(rec, req)
+			record("http-returned")
+		}(p)
+	}
+	wg.Wait()
+	if maxConcurrent.Load() != 1 {
+		t.Fatalf("expected session writes serialized to concurrency 1, got %d", maxConcurrent.Load())
+	}
+	if len(events) < 4 || events[0] != "sync-hook-done" || events[1] != "http-returned" {
+		t.Fatalf("expected sync hook before HTTP return, got %v", events)
+	}
+
+	// Teardown trigger check
+	reqStop := httptest.NewRequest(http.MethodPost, "https://localhost/api/labs/session/nodes/stop", strings.NewReader(`{}`))
+	recStop := httptest.NewRecorder()
+	prx.ServeHTTP(recStop, reqStop)
+	select {
+	case <-teardownDone:
+	case <-time.After(1 * time.Second):
+		t.Fatal("expected async teardown hook on nodes/stop")
 	}
 }

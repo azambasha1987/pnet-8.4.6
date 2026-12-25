@@ -82,13 +82,9 @@ done
 
 if [ "$HAS_USER" -eq 0 ] && [ "$HAS_CHMOD" -eq 1 ] && [ "$HAS_NODESHELL" -eq 1 ]; then
     # Rebuild argv inserting `-u 0` immediately after `exec` without using arrays (POSIX sh)
-    NEW_IDX=0
     set -- "$REAL_DOCKER" "$@"
-    # First arg is $REAL_DOCKER; target subcommand is at $((SUBCMD_IDX + 1))
     TARGET_POS=$((SUBCMD_IDX + 1))
     TOTAL=$#
-    REBUILT=""
-    # Use a temporary positional rebuild via shell loop by shifting $# items
     I=1
     while [ "$I" -le "$TOTAL" ]; do
         CUR="$1"
@@ -103,4 +99,70 @@ if [ "$HAS_USER" -eq 0 ] && [ "$HAS_CHMOD" -eq 1 ] && [ "$HAS_NODESHELL" -eq 1 ]
     exec "$@"
 fi
 
-exec "$REAL_DOCKER" "$@"
+# Non-interactive minimal-container `ip` fallback (Bug 21):
+# If `docker exec <cid> [sh -c] ip ...` fails inside a container missing iproute2,
+# re-execute the network command cleanly via host `nsenter -t <pid> -n`.
+if "$REAL_DOCKER" "$@"; then
+    exit 0
+else
+    RC=$?
+fi
+
+if [ "$RC" -eq 127 ] || [ "$RC" -eq 126 ]; then
+    CID=""
+    CMD_TAIL=""
+    EXPECT_EXEC_VAL=0
+    POST_IDX=0
+    IS_INTERACTIVE=0
+    for ARG in "$@"; do
+        POST_IDX=$((POST_IDX + 1))
+        [ "$POST_IDX" -le "$SUBCMD_IDX" ] && continue
+        if [ "$EXPECT_EXEC_VAL" -eq 1 ]; then
+            EXPECT_EXEC_VAL=0
+            continue
+        fi
+        if [ -z "$CID" ]; then
+            case "$ARG" in
+                -i|--interactive|-it|-ti) IS_INTERACTIVE=1 ;;
+                -t|--tty) ;;
+                -u|--user|-w|--workdir|-e|--env|--env-file) EXPECT_EXEC_VAL=1 ;;
+                -*) ;;
+                *) CID="$ARG" ;;
+            esac
+            continue
+        fi
+        if [ -z "$CMD_TAIL" ]; then
+            CMD_TAIL="$ARG"
+        else
+            CMD_TAIL="$CMD_TAIL $ARG"
+        fi
+    done
+
+    if [ "$IS_INTERACTIVE" -eq 0 ] && [ -n "$CID" ]; then
+        case "$CMD_TAIL" in
+            ip\ *|/sbin/ip\ *|/usr/sbin/ip\ *|*ip\ link\ *|*ip\ addr\ *|*ip\ route\ *)
+                CPID=$("$REAL_DOCKER" inspect -f '{{.State.Pid}}' "$CID" 2>/dev/null || echo "")
+                if [ -n "$CPID" ] && [ "$CPID" -gt 1 ] 2>/dev/null && command -v nsenter >/dev/null 2>&1; then
+                    set -- "$@"
+                    # Shift past CID to execute exact command args inside network namespace
+                    TOTAL=$#
+                    I=1
+                    SEEN_CID=0
+                    while [ "$I" -le "$TOTAL" ]; do
+                        CUR="$1"
+                        shift
+                        if [ "$SEEN_CID" -eq 1 ]; then
+                            set -- "$@" "$CUR"
+                        elif [ "$I" -gt "$SUBCMD_IDX" ] && [ "$CUR" = "$CID" ]; then
+                            SEEN_CID=1
+                        fi
+                        I=$((I + 1))
+                    done
+                    exec nsenter -t "$CPID" -n "$@"
+                fi
+                ;;
+        esac
+    fi
+fi
+
+exit "$RC"

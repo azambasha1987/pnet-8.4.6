@@ -6,6 +6,7 @@ Maintained in Azam/Patches/ for PNETLab 8.4.6 personal lab environments.
 
 import argparse
 import base64
+import glob
 import hashlib
 import importlib.util
 import json
@@ -54,8 +55,8 @@ UNTHROTTLE_MANAGER_TEMPLATES = {"catmanager", "c9800cl", "cat9kv", "cat9kvuadp",
 WLC_WIFI_CPU_TEMPLATES = {"c9800cl", "vwlc", "cvap", "cvapvw", "cwificlient", "wificlient", "wifiap", "wifista", "cat9kv", "cat9kvuadp", "cat9kvq200"}
 
 # Cache schema version: bump whenever sanitize_unl_file gains new in-place heals
-# (v13: winserver virtio-net-pci -> e1000 reverse-heal).
-SANITIZER_VERSION = 13
+# (v14: Bug 17 stale Master tmp dir cleanup for stopped Satellite-placed nodes).
+SANITIZER_VERSION = 14
 
 LOCK_FILE = "/run/lock/pnet-lab-sanitizer.lock"
 CACHE_FILE = "/var/cache/pnetlab/sanitizer_cache.json"
@@ -336,6 +337,78 @@ def _get_db_placements(lab_uuid, db_path="/var/lib/pnetlab/db/pnetlab.db"):
             conn.close()
     except Exception:
         return {}
+
+
+def _has_open_files_under(dir_path):
+    """Return True if any live process holds an open fd or cwd inside dir_path."""
+    abs_dir = os.path.abspath(dir_path).rstrip(os.sep) + os.sep
+    for pid_dir in glob.glob("/proc/[0-9]*"):
+        try:
+            cwd = os.readlink(os.path.join(pid_dir, "cwd"))
+            if cwd == abs_dir.rstrip(os.sep) or cwd.startswith(abs_dir):
+                return True
+        except OSError:
+            pass
+        for fd_link in glob.glob(os.path.join(pid_dir, "fd", "*")):
+            try:
+                tgt = os.readlink(fd_link)
+                if tgt == abs_dir.rstrip(os.sep) or tgt.startswith(abs_dir):
+                    return True
+            except OSError:
+                pass
+    return False
+
+
+def _cleanup_stale_master_placement_dirs(
+    db_path="/var/lib/pnetlab/db/pnetlab.db",
+    tmp_root="/opt/unetlab/tmp",
+    role_conf="/etc/pnetlab/role.conf",
+    dry_run=False,
+):
+    """Remove leftover stopped /opt/unetlab/tmp/<lab_session>/<node_session> dirs on Master for Satellite-placed nodes (Bug 17)."""
+    if os.path.isfile(role_conf):
+        try:
+            with open(role_conf, "r", encoding="utf-8", errors="ignore") as rf:
+                if re.search(r"(?im)^[ \t]*role[ \t]*=[ \t]*satellite\b", rf.read()):
+                    return 0
+        except OSError:
+            pass
+    if not os.path.isfile(db_path) or not os.path.isdir(tmp_root):
+        return 0
+    removed = 0
+    try:
+        import sqlite3
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=1.0)
+        try:
+            rows = conn.execute(
+                "SELECT ns.node_session_lab, ns.node_session_id "
+                "FROM node_sessions ns "
+                "JOIN lab_sessions ls ON ls.lab_session_id = ns.node_session_lab "
+                "JOIN cluster_placements cp ON cp.placement_lab = ls.lab_session_lid AND cp.placement_nid = ns.node_session_nid "
+                "WHERE cp.placement_host > 1 "
+                "AND COALESCE(ns.node_session_host, 0) > 1 "
+                "AND COALESCE(ns.node_session_running, 0) = 0"
+            ).fetchall()
+        finally:
+            conn.close()
+    except Exception:
+        return 0
+
+    for lab_sid, node_sid in rows:
+        if lab_sid is None or node_sid is None:
+            continue
+        cand = os.path.join(tmp_root, str(int(lab_sid)), str(int(node_sid)))
+        if not os.path.isdir(cand):
+            continue
+        if _has_open_files_under(cand):
+            continue
+        try:
+            if not dry_run:
+                shutil.rmtree(cand)
+            removed += 1
+        except OSError:
+            pass
+    return removed
 
 
 def normalize_name(s):
@@ -823,6 +896,9 @@ def _run_target(target, upgrade_nic, cache_file=None, backup_root=BACKUP_ROOT):
     locks_cleaned = _cleanup_stale_lab_locks(target)
     if locks_cleaned:
         print(f"[+] Cleaned {locks_cleaned} stale .lock.flock files in {target}.")
+    tmp_cleaned = _cleanup_stale_master_placement_dirs()
+    if tmp_cleaned:
+        print(f"[+] Removed {tmp_cleaned} stale Master workspace dir(s) for Satellite-placed nodes (Bug 17).")
     print(f"[SUCCESS] Scanned {total} labs. Skipped (unchanged): {skipped}. Processed: {total - skipped}. Sanitized: {count} labs.")
     return 0
 

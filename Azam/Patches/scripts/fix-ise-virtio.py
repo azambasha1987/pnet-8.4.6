@@ -615,12 +615,15 @@ def main():
     parser.add_argument("--check", action="store_true", help="Read-only drift check (exit 1 if repair needed).")
     parser.add_argument("--force", action="store_true", help="Ignore stamp cache and inspect image directly.")
     parser.add_argument("--quiet", action="store_true", help="Suppress routine [OK] output.")
+    parser.add_argument("--image", default=None, help="Inspect/repair a single specific virtioa.qcow2 path.")
     args = parser.parse_args()
 
-    if not os.path.isdir(ADDON_ROOT):
-        return 0
-
-    imgs = sorted(glob.glob(os.path.join(ADDON_ROOT, "ise-*", "virtioa.qcow2")))
+    if args.image:
+        imgs = [args.image] if os.path.isfile(args.image) else []
+    else:
+        if not os.path.isdir(ADDON_ROOT):
+            return 0
+        imgs = sorted(glob.glob(os.path.join(ADDON_ROOT, "ise-*", "virtioa.qcow2")))
     if not imgs:
         return 0
 

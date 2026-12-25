@@ -121,6 +121,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("proxy init failed: %v", err)
 	}
+	prx.Hooks = proxy.DefaultRuntimeHooks()
 
 	srv := &server{
 		auth:     ac,

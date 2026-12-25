@@ -637,6 +637,34 @@ if [ -e "$_dbin" ] || [ -e "$_dreal" ]; then
     fi
 fi
 
+# nsenter CLI wrapper for Bug 21 (Docker bridge eth0 down->rename & minimal container iproute2 fallback)
+sync_file "$SCRIPT_DIR/overlays/pnet-nsenter-wrapper" /usr/local/bin/pnet-nsenter-wrapper 0755
+_nbin="/usr/bin/nsenter"
+_nreal="/usr/bin/nsenter.real"
+if [ -e "$_nbin" ] || [ -e "$_nreal" ]; then
+    if ! dpkg-divert --list "$_nbin" 2>/dev/null | grep -qF "$_nreal"; then
+        if [ "$IS_DRYRUN" -eq 1 ]; then
+            log_drift "$_nbin is not diverted to $_nreal"
+        else
+            if [ -f "$_nreal" ] && grep -q '_PNET_NSENTER_WRAPPED' "$_nbin" 2>/dev/null; then
+                mv -f "$_nreal" "$_nbin"
+            fi
+            if grep -q '_PNET_NSENTER_WRAPPED' "$_nbin" 2>/dev/null && [ ! -f "$_nreal" ]; then
+                log_warn "$_nbin already holds wrapper with missing $_nreal — reinstall util-linux"
+            else
+                dpkg-divert --local --add --rename --divert "$_nreal" "$_nbin" >/dev/null 2>&1 || log_warn "dpkg-divert failed for $_nbin"
+            fi
+        fi
+    fi
+    if [ -f "$_nreal" ]; then
+        if grep -q '_PNET_NSENTER_WRAPPED' "$_nreal" 2>/dev/null; then
+            log_warn "$_nreal contains wrapper script (recursive diversion avoided)"
+        else
+            sync_file /usr/local/bin/pnet-nsenter-wrapper "$_nbin" 0755
+        fi
+    fi
+fi
+
 # ----------------------------------------------------------------------------
 # [7/10] TAP Queue Rules & ZRAM Compressed Swap
 # ----------------------------------------------------------------------------

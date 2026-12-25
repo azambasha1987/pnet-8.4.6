@@ -276,7 +276,7 @@ def test_opt1_qemu_wrapper_transformation():
         if "virtio-net-pci,netdev=net1" in res_vmxnet.stdout.splitlines():
             return False, f"Wrapper matched vmxnet3 NIC as Juniper vMX opt-in: {res_vmxnet.stdout.splitlines()}"
 
-    # Docker CLI wrapper & diversion check (Bug 20 /node_shell.sh --user 0)
+    # Docker & nsenter CLI wrappers & diversions check (Bug 20 /node_shell.sh -u 0 & Bug 21 netns/eth0)
     dwrapper = "/usr/local/bin/pnet-docker-wrapper"
     if not os.path.isfile(dwrapper) or not os.access(dwrapper, os.X_OK):
         return False, f"{dwrapper} not found or not executable"
@@ -291,6 +291,22 @@ def test_opt1_qemu_wrapper_transformation():
         with open("/usr/bin/docker", "r", encoding="utf-8", errors="ignore") as df2:
             if df2.read() != dsrc:
                 return False, "/usr/bin/docker is out of sync with /usr/local/bin/pnet-docker-wrapper"
+
+    nwrapper = "/usr/local/bin/pnet-nsenter-wrapper"
+    if not os.path.isfile(nwrapper) or not os.access(nwrapper, os.X_OK):
+        return False, f"{nwrapper} not found or not executable"
+    with open(nwrapper, "r", encoding="utf-8", errors="ignore") as nf:
+        nsrc = nf.read()
+    if "_PNET_NSENTER_WRAPPED" not in nsrc:
+        return False, f"{nwrapper} missing _PNET_NSENTER_WRAPPED guard"
+    if os.path.isfile("/usr/bin/nsenter"):
+        ok_nd, out_nd = run_cmd(["dpkg-divert", "--list", "/usr/bin/nsenter"])
+        if not ok_nd or "nsenter.real" not in out_nd:
+            return False, "/usr/bin/nsenter is not diverted to /usr/bin/nsenter.real"
+        with open("/usr/bin/nsenter", "r", encoding="utf-8", errors="ignore") as nf2:
+            if nf2.read() != nsrc:
+                return False, "/usr/bin/nsenter is out of sync with /usr/local/bin/pnet-nsenter-wrapper"
+
     with tempfile.TemporaryDirectory() as dtmp:
         dwcopy = os.path.join(dtmp, "docker")
         drcopy = os.path.join(dtmp, "docker.real")
@@ -310,7 +326,24 @@ def test_opt1_qemu_wrapper_transformation():
         if r_ps.stdout.splitlines() != ["ps", "-q"]:
             return False, f"Docker wrapper altered non-exec command: {r_ps.stdout.splitlines()}"
 
-    return True, "QEMU & Docker wrappers, dpkg-diversions (+invtsc, safe virtio opt-in, /node_shell.sh -u 0) verified"
+        nwcopy = os.path.join(dtmp, "nsenter")
+        nrcopy = os.path.join(dtmp, "nsenter.real")
+        nlog = os.path.join(dtmp, "nsenter.log")
+        shutil.copy2(nwrapper, nwcopy)
+        os.chmod(nwcopy, 0o755)
+        with open(nrcopy, "w", encoding="utf-8") as nrf:
+            nrf.write(
+                f"#!/bin/sh\n"
+                f"printf '%s\\n' \"$*\" >> '{nlog}'\n"
+                f"case \"$*\" in *'link show dev eth0'*) echo '2: eth0@if3: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500';; esac\n"
+            )
+        os.chmod(nrcopy, 0o755)
+        subprocess.run([nwcopy, "-t", "99999", "-n", "ip", "link", "set", "dev", "eth0", "name", "mgmt0"], check=True, timeout=10)
+        logged = open(nlog, "r", encoding="utf-8").read().splitlines()
+        if not any("link set dev eth0 down" in ln for ln in logged) or not any("link set dev mgmt0 up" in ln for ln in logged):
+            return False, f"nsenter wrapper failed eth0 down->rename->up sequence: {logged}"
+
+    return True, "QEMU, Docker & nsenter wrappers, dpkg-diversions (+invtsc, safe virtio, /node_shell.sh -u 0, eth0 bridge) verified"
 
 
 def test_opt2_network_vhost_and_queues():
@@ -672,7 +705,7 @@ def test_opt14_selfheal_and_webd_patches():
 
     with open(selfheal, "r", encoding="utf-8", errors="ignore") as f:
         sh_src = f.read()
-    for token in ("lvm2", "apport", "/etc/lvm/lvm.conf", "/etc/default/apport", "/opt/unetlab/scripts/pnet-satellite-join", "THM_IDX_SHA", "LAB_SHELL_SHA", "viosl2.yml", "SDWAN_YML_SHA", "config_vtedge.py", "DOCKERWRAP_SHA", "IOURC_SHA"):
+    for token in ("lvm2", "apport", "/etc/lvm/lvm.conf", "/etc/default/apport", "/opt/unetlab/scripts/pnet-satellite-join", "THM_IDX_SHA", "LAB_SHELL_SHA", "viosl2.yml", "SDWAN_YML_SHA", "config_vtedge.py", "DOCKERWRAP_SHA", "NSENTERWRAP_SHA", "IOURC_SHA"):
         if token not in sh_src:
             return False, f"{selfheal} fingerprint missing '{token}'"
 
@@ -1700,13 +1733,13 @@ def test_opt27_templates_prep_and_iol_nvram():
 
 
 def test_opt28_sanitizer_v11_and_master_orphan_reaper():
-    """Test 27: Verify sanitizer v11 IOL VTP transparent + lock GC (Bugs 23,28) & Master IOL orphan logic (Bug 22)."""
+    """Test 27: Verify sanitizer v14 IOL VTP, lock GC, stale Master tmp cleanup (Bugs 17,23,28) & Master IOL reaper (Bug 22)."""
     san_path = "/usr/local/bin/pnet-sanitize-labs.py"
     spec = importlib.util.spec_from_file_location("pnet_san_v11", san_path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    if getattr(mod, "SANITIZER_VERSION", 0) < 11:
-        return False, f"SANITIZER_VERSION is {getattr(mod, 'SANITIZER_VERSION', None)}, expected >= 11"
+    if getattr(mod, "SANITIZER_VERSION", 0) < 14:
+        return False, f"SANITIZER_VERSION is {getattr(mod, 'SANITIZER_VERSION', None)}, expected >= 14"
 
     with tempfile.TemporaryDirectory() as sdir:
         l2_cfg = "hostname SW1\n!\ninterface Ethernet0/0\n switchport mode trunk\n!\nvlan 10\n name USERS\n!\nend\n"

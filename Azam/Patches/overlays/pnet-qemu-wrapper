@@ -915,6 +915,17 @@ if [ -f "$PWD/apvirtual.env" ] && [ -f "$PWD/config.iso" ] && [ -w "$PWD" ]; the
     fi
 fi
 
+# Pass 3.6: Ensure Cisco ISE VirtIO initramfs is repaired before immediate first boot (Bug 13)
+if [ "$IS_ISE" -eq 1 ] && [ -x /usr/local/bin/pnet-fix-ise-virtio.py ]; then
+    _ise_base=""
+    if [ -f "$PWD/virtioa.qcow2" ] && command -v qemu-img >/dev/null 2>&1; then
+        _ise_base=$(qemu-img info "$PWD/virtioa.qcow2" 2>/dev/null | sed -n 's/^backing file: *//p' | head -n1 || true)
+    fi
+    if [ -n "$_ise_base" ] && [ -f "$_ise_base" ] && [ ! -f "$(dirname "$_ise_base")/.pnet-virtio-initrd" ]; then
+        /usr/bin/python3 /usr/local/bin/pnet-fix-ise-virtio.py --image "$_ise_base" --quiet >/dev/null 2>&1 || true
+    fi
+fi
+
 # Pass 4: Execute through ksm_merge_exec only if PR_SET_MEMORY_MERGE is not already inherited
 KSM_WRAPPER="/opt/unetlab/wrappers/ksm_merge_exec"
 if [ -x "$KSM_WRAPPER" ] && [ ! -f /opt/unetlab/wrappers/.ksm_merge_off ]; then

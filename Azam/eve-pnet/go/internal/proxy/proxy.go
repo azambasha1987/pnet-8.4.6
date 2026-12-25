@@ -2,16 +2,21 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"hash/fnv"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
+	"os/exec"
 	"path"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"eve-pnet/internal/auth"
@@ -26,15 +31,82 @@ var copyBufPool = sync.Pool{
 	},
 }
 
+// LifecycleHooks allows pnet-extd to reconcile Bugs 17 & 22 synchronously/immediately
+// without binary-patching webd/execd concurrency paths.
+type LifecycleHooks struct {
+	OnNodeEditSync func()
+	OnLabTeardown  func()
+}
+
+type flightCall struct {
+	wg     sync.WaitGroup
+	status int
+	hdr    http.Header
+	body   []byte
+}
+
+type memResponseWriter struct {
+	hdr    http.Header
+	status int
+	buf    bytes.Buffer
+}
+
+func newMemResponseWriter() *memResponseWriter {
+	return &memResponseWriter{
+		hdr:    make(http.Header),
+		status: http.StatusOK,
+	}
+}
+
+func (m *memResponseWriter) Header() http.Header { return m.hdr }
+func (m *memResponseWriter) WriteHeader(code int) {
+	if code > 0 {
+		m.status = code
+	}
+}
+func (m *memResponseWriter) Write(p []byte) (int, error) { return m.buf.Write(p) }
+
 // Handler wraps httputil.ReverseProxy to 127.0.0.1:8024 with:
 // 1. Raw net.Conn bidirectional WebSocket splicing (zero Go frame parsing overhead).
 // 2. In-memory HTML <script type="module" src="/ext/loader.js"> injection (zero disk edits).
 // 3. GAP-02 forced console policy enforcement on /api/auth, /users/api.php, /console/.
+// 4. Per-session write lock serialization, polling singleflight, and Bug 17/22 hooks.
 type Handler struct {
 	upstreamURL  *url.URL
 	upstreamAddr string
 	rp           *httputil.ReverseProxy
 	authClient   *auth.Client
+	Hooks        LifecycleHooks
+	writeLocks   [64]sync.Mutex
+	sfMu         sync.Mutex
+	sfInFlight   map[string]*flightCall
+	teardownBusy atomic.Bool
+	teardownMore atomic.Bool
+}
+
+// DefaultRuntimeHooks wires host pnet-sanitize-labs.py (Bug 17) and pnet-sat-orphan-cleanup.py (Bug 22)
+// when deployed on a Linux PNETLab host.
+func DefaultRuntimeHooks() LifecycleHooks {
+	return LifecycleHooks{
+		OnNodeEditSync: func() {
+			const sanitizer = "/usr/local/bin/pnet-sanitize-labs.py"
+			if _, err := os.Stat(sanitizer); err != nil {
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = exec.CommandContext(ctx, "python3", sanitizer).Run()
+		},
+		OnLabTeardown: func() {
+			const reaper = "/usr/local/bin/pnet-sat-orphan-cleanup.py"
+			if _, err := os.Stat(reaper); err != nil {
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			_ = exec.CommandContext(ctx, "python3", reaper, "--master-safe", "--immediate").Run()
+		},
+	}
 }
 
 // New creates the ultra-lean reverse proxy forwarding to upstreamBase (e.g. http://127.0.0.1:8024).
@@ -87,6 +159,7 @@ func New(upstreamBase string, ac *auth.Client) (*Handler, error) {
 		upstreamAddr: u.Host,
 		rp:           rp,
 		authClient:   ac,
+		sfInFlight:   make(map[string]*flightCall),
 	}
 	rp.ModifyResponse = h.modifyResponse
 	return h, nil
@@ -137,7 +210,88 @@ func isAuthGet(r *http.Request) bool {
 	return r.Method == http.MethodGet && r.URL.Path == "/api/auth"
 }
 
-// ServeHTTP handles WebSocket upgrades, GAP-02 policy gates, and upstream reverse proxy.
+func isCoalesceableReadPoll(r *http.Request) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	switch r.URL.Path {
+	case "/api/labs/session/linkstats",
+		"/api/labs/session/placements",
+		"/api/labs/session/wifi",
+		"/api/labs/session/annotations",
+		"/api/labs/session/nodes",
+		"/api/labs/session/networks",
+		"/api/labs/session/links":
+		return true
+	}
+	return false
+}
+
+func isSessionWritePath(r *http.Request) bool {
+	if !strings.HasPrefix(r.URL.Path, "/api/labs/session/") {
+		return false
+	}
+	switch r.Method {
+	case http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch:
+		return true
+	}
+	return false
+}
+
+func isNodeEditSyncPath(p string) bool {
+	return p == "/api/labs/session/nodes/edit" || strings.HasPrefix(p, "/api/labs/session/cluster/")
+}
+
+func isTeardownTriggerPath(p string) bool {
+	switch p {
+	case "/api/labs/session/nodes/stop",
+		"/api/labs/session/nodes/wipe",
+		"/api/labs/session/nodes/delete",
+		"/api/labs/session/factory/create":
+		return true
+	}
+	return false
+}
+
+func sessionShardIndex(r *http.Request) int {
+	h := fnv.New32a()
+	_, _ = io.WriteString(h, r.Header.Get("Cookie"))
+	return int(h.Sum32() % 64)
+}
+
+func writeCapturedResponse(w http.ResponseWriter, status int, hdr http.Header, body []byte) {
+	for k, vals := range hdr {
+		for _, v := range vals {
+			w.Header().Add(k, v)
+		}
+	}
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
+func (h *Handler) triggerAsyncTeardown() {
+	fn := h.Hooks.OnLabTeardown
+	if fn == nil {
+		return
+	}
+	if !h.teardownBusy.CompareAndSwap(false, true) {
+		h.teardownMore.Store(true)
+		return
+	}
+	go func() {
+		defer h.teardownBusy.Store(false)
+		for {
+			h.teardownMore.Store(false)
+			fn()
+			if !h.teardownMore.Load() {
+				break
+			}
+		}
+	}()
+}
+
+// ServeHTTP handles WebSocket upgrades, GAP-02 policy gates, polling singleflight,
+// per-session write serialization, Bug 17/22 hooks, and upstream reverse proxy.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.enforceConsolePolicyRequest(w, r) {
 		return
@@ -146,6 +300,61 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.spliceWebSocket(w, r)
 		return
 	}
+	if isCoalesceableReadPoll(r) {
+		key := r.Method + "|" + r.URL.RequestURI() + "|" + r.Header.Get("Cookie") + "|" + r.Header.Get("Accept-Encoding")
+		h.sfMu.Lock()
+		if call, ok := h.sfInFlight[key]; ok {
+			h.sfMu.Unlock()
+			call.wg.Wait()
+			writeCapturedResponse(w, call.status, call.hdr, call.body)
+			return
+		}
+		call := &flightCall{}
+		call.wg.Add(1)
+		h.sfInFlight[key] = call
+		h.sfMu.Unlock()
+
+		rec := newMemResponseWriter()
+		h.rp.ServeHTTP(rec, r)
+		call.status = rec.status
+		call.hdr = rec.hdr.Clone()
+		call.body = append([]byte(nil), rec.buf.Bytes()...)
+
+		h.sfMu.Lock()
+		delete(h.sfInFlight, key)
+		h.sfMu.Unlock()
+		call.wg.Done()
+
+		writeCapturedResponse(w, call.status, call.hdr, call.body)
+		return
+	}
+
+	if isSessionWritePath(r) {
+		mu := &h.writeLocks[sessionShardIndex(r)]
+		mu.Lock()
+		defer mu.Unlock()
+
+		reqPath := r.URL.Path
+		if h.Hooks.OnNodeEditSync != nil && isNodeEditSyncPath(reqPath) {
+			rec := newMemResponseWriter()
+			h.rp.ServeHTTP(rec, r)
+			if rec.status >= 200 && rec.status < 300 {
+				h.Hooks.OnNodeEditSync()
+			}
+			writeCapturedResponse(w, rec.status, rec.hdr, rec.buf.Bytes())
+			return
+		}
+		if h.Hooks.OnLabTeardown != nil && isTeardownTriggerPath(reqPath) {
+			rec := newMemResponseWriter()
+			h.rp.ServeHTTP(rec, r)
+			if rec.status >= 200 && rec.status < 300 {
+				h.triggerAsyncTeardown()
+			}
+			writeCapturedResponse(w, rec.status, rec.hdr, rec.buf.Bytes())
+			return
+		}
+	}
+
 	h.rp.ServeHTTP(w, r)
 }
 
