@@ -1742,7 +1742,7 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
         old_cc_call = "rc = config_get(handler, filename, satellite_ip)"
         old_cc_sig = "def config_get(handler, filename, satellite_ip=None):"
         old_cc_body = "    docker_name = get_docker_name()"
-        if old_cc_call in cc_src and old_cc_sig in cc_src and "if docker_id:" not in cc_src:
+        if old_cc_call in cc_src and old_cc_sig in cc_src and "docker_id if docker_id else" not in cc_src:
             if check_mode:
                 log("config_ceos.py config_get ignores -i docker_id / legacy 3-segment name (Bug 39 --check failed).", "WARN")
                 fail_count += 1
@@ -1754,7 +1754,7 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
                     shutil.copy2(cfg_ceos_p, cfg_ceos_p + ".orig")
                 cc_new = cc_src.replace(
                     "    docker_name = f\"{uuid}-{lab_id}-{node_id}\"",
-                    "    if node_id.isdigit() and uuid.isdigit():\n"
+                    "    if lab_id == \"tmp\" and node_id.isdigit() and uuid.isdigit():\n"
                     "        return f\"docker{node_id}\"\n"
                     "    docker_name = f\"{uuid}-{lab_id}-{node_id}\"",
                     1,
