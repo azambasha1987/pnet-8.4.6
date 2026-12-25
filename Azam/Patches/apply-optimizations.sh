@@ -609,6 +609,34 @@ for _qopt in /opt/qemu-*/bin/qemu-system-x86_64 /opt/qemu-*/bin/qemu-system-i386
     fi
 done
 
+# Docker CLI wrapper for Bug 20 (/node_shell.sh chmod without --user 0 on non-root containers)
+sync_file "$SCRIPT_DIR/overlays/pnet-docker-wrapper" /usr/local/bin/pnet-docker-wrapper 0755
+_dbin="/usr/bin/docker"
+_dreal="/usr/bin/docker.real"
+if [ -e "$_dbin" ] || [ -e "$_dreal" ]; then
+    if ! dpkg-divert --list "$_dbin" 2>/dev/null | grep -qF "$_dreal"; then
+        if [ "$IS_DRYRUN" -eq 1 ]; then
+            log_drift "$_dbin is not diverted to $_dreal"
+        else
+            if [ -f "$_dreal" ] && grep -q '_PNET_DOCKER_WRAPPED' "$_dbin" 2>/dev/null; then
+                mv -f "$_dreal" "$_dbin"
+            fi
+            if grep -q '_PNET_DOCKER_WRAPPED' "$_dbin" 2>/dev/null && [ ! -f "$_dreal" ]; then
+                log_warn "$_dbin already holds wrapper with missing $_dreal — reinstall docker-ce-cli"
+            else
+                dpkg-divert --local --add --rename --divert "$_dreal" "$_dbin" >/dev/null 2>&1 || log_warn "dpkg-divert failed for $_dbin"
+            fi
+        fi
+    fi
+    if [ -f "$_dreal" ]; then
+        if grep -q '_PNET_DOCKER_WRAPPED' "$_dreal" 2>/dev/null; then
+            log_warn "$_dreal contains wrapper script (recursive diversion avoided)"
+        else
+            sync_file /usr/local/bin/pnet-docker-wrapper "$_dbin" 0755
+        fi
+    fi
+fi
+
 # ----------------------------------------------------------------------------
 # [7/10] TAP Queue Rules & ZRAM Compressed Swap
 # ----------------------------------------------------------------------------

@@ -276,7 +276,41 @@ def test_opt1_qemu_wrapper_transformation():
         if "virtio-net-pci,netdev=net1" in res_vmxnet.stdout.splitlines():
             return False, f"Wrapper matched vmxnet3 NIC as Juniper vMX opt-in: {res_vmxnet.stdout.splitlines()}"
 
-    return True, "QEMU wrapper & dpkg-divert active (aio=io_uring, +invtsc, safe virtio opt-in, no idle vhost on e1000)"
+    # Docker CLI wrapper & diversion check (Bug 20 /node_shell.sh --user 0)
+    dwrapper = "/usr/local/bin/pnet-docker-wrapper"
+    if not os.path.isfile(dwrapper) or not os.access(dwrapper, os.X_OK):
+        return False, f"{dwrapper} not found or not executable"
+    with open(dwrapper, "r", encoding="utf-8", errors="ignore") as df:
+        dsrc = df.read()
+    if "_PNET_DOCKER_WRAPPED" not in dsrc:
+        return False, f"{dwrapper} missing _PNET_DOCKER_WRAPPED guard"
+    if os.path.isfile("/usr/bin/docker"):
+        ok_dd, out_dd = run_cmd(["dpkg-divert", "--list", "/usr/bin/docker"])
+        if not ok_dd or "docker.real" not in out_dd:
+            return False, "/usr/bin/docker is not diverted to /usr/bin/docker.real"
+        with open("/usr/bin/docker", "r", encoding="utf-8", errors="ignore") as df2:
+            if df2.read() != dsrc:
+                return False, "/usr/bin/docker is out of sync with /usr/local/bin/pnet-docker-wrapper"
+    with tempfile.TemporaryDirectory() as dtmp:
+        dwcopy = os.path.join(dtmp, "docker")
+        drcopy = os.path.join(dtmp, "docker.real")
+        shutil.copy2(dwrapper, dwcopy)
+        os.chmod(dwcopy, 0o755)
+        with open(drcopy, "w", encoding="utf-8") as drf:
+            drf.write("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+        os.chmod(drcopy, 0o755)
+        r_ns = subprocess.run(
+            [dwcopy, "-H=unix:///var/run/docker.sock", "exec", "splunk_n1", "chmod", "+x", "/node_shell.sh"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=10,
+        )
+        ns_args = r_ns.stdout.splitlines()
+        if ns_args != ["-H=unix:///var/run/docker.sock", "exec", "-u", "0", "splunk_n1", "chmod", "+x", "/node_shell.sh"]:
+            return False, f"Docker wrapper failed Bug 20 -u 0 injection: {ns_args}"
+        r_ps = subprocess.run([dwcopy, "ps", "-q"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=10)
+        if r_ps.stdout.splitlines() != ["ps", "-q"]:
+            return False, f"Docker wrapper altered non-exec command: {r_ps.stdout.splitlines()}"
+
+    return True, "QEMU & Docker wrappers, dpkg-diversions (+invtsc, safe virtio opt-in, /node_shell.sh -u 0) verified"
 
 
 def test_opt2_network_vhost_and_queues():
@@ -616,7 +650,7 @@ def test_opt14_selfheal_and_webd_patches():
     if not os.path.isfile("/usr/local/lib/pnet-azam-patches/apply-fixes.py"):
         return False, "/usr/local/lib/pnet-azam-patches/apply-fixes.py missing"
 
-    for script_name in ("patch-path-validator.py", "patch-export-limits.py"):
+    for script_name in ("patch-path-validator.py", "patch-export-limits.py", "patch-webd-sqlite.py"):
         sp = os.path.join("/usr/local/lib/pnet-azam-patches/scripts", script_name)
         if os.path.isfile(sp) and os.path.isfile("/usr/sbin/pnetlab-webd"):
             ok_s, out_s = run_cmd([sys.executable, sp, "--check"])
@@ -638,7 +672,7 @@ def test_opt14_selfheal_and_webd_patches():
 
     with open(selfheal, "r", encoding="utf-8", errors="ignore") as f:
         sh_src = f.read()
-    for token in ("lvm2", "apport", "/etc/lvm/lvm.conf", "/etc/default/apport", "/opt/unetlab/scripts/pnet-satellite-join", "THM_IDX_SHA", "LAB_SHELL_SHA", "viosl2.yml", "SDWAN_YML_SHA", "config_vtedge.py"):
+    for token in ("lvm2", "apport", "/etc/lvm/lvm.conf", "/etc/default/apport", "/opt/unetlab/scripts/pnet-satellite-join", "THM_IDX_SHA", "LAB_SHELL_SHA", "viosl2.yml", "SDWAN_YML_SHA", "config_vtedge.py", "DOCKERWRAP_SHA", "IOURC_SHA"):
         if token not in sh_src:
             return False, f"{selfheal} fingerprint missing '{token}'"
 
@@ -1657,7 +1691,12 @@ def test_opt27_templates_prep_and_iol_nvram():
         if "[0-9]+/[0-9]+/nvram_" not in isrc and "([0-9]+/[0-9]+|" not in isrc:
             return False, f"{ip} missing 8.4.x numeric /tmp/<session>/<node_session> regex (Bug 28)"
 
-    return True, "Templates (vios/ftd7/asav/cat9k/docker), cat9k XML port_count & 8.4.x IOL NVRAM scripts verified"
+    if os.path.isfile("/opt/unetlab/addons/iol/bin/CiscoIOUKeygen3.py"):
+        iourc_p = "/opt/unetlab/addons/iol/bin/iourc"
+        if not os.path.isfile(iourc_p) or "[license]" not in open(iourc_p, "r", encoding="utf-8", errors="ignore").read():
+            return False, f"{iourc_p} missing or lacks [license] entry (Bug 7)"
+
+    return True, "Templates (vios/ftd7/asav/cat9k/docker), cat9k XML port_count & 8.4.x IOL NVRAM/iourc verified"
 
 
 def test_opt28_sanitizer_v11_and_master_orphan_reaper():

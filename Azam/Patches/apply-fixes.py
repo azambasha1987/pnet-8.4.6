@@ -55,6 +55,7 @@ HOST_PATCH_SCRIPTS = (
 BIN_PATCH_SCRIPTS = (
     ("patch-path-validator.py", "path validator patch"),
     ("patch-export-limits.py", "workspace export limits patch"),
+    ("patch-webd-sqlite.py", "SQLite WAL writer pool patch"),
 )
 DOCKER_PATCH_SCRIPTS = (
     ("patch-netdevops-proxy.py", "NetDevOps code-server proxy/WS patch"),
@@ -1275,6 +1276,33 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
                     ok_count += 1
             else:
                 ok_count += 1
+
+    # 14. Ensure host IOL license file (/opt/unetlab/addons/iol/bin/iourc) exists (Bug 7)
+    iol_iourc = "/opt/unetlab/addons/iol/bin/iourc"
+    iol_keygen = "/opt/unetlab/addons/iol/bin/CiscoIOUKeygen3.py"
+    if os.path.isfile(iol_keygen):
+        need_iourc = (not os.path.isfile(iol_iourc)) or (os.path.getsize(iol_iourc) == 0)
+        if not need_iourc:
+            with open(iol_iourc, "r", encoding="utf-8", errors="ignore") as _ipf:
+                need_iourc = ("[license]" not in _ipf.read())
+        if need_iourc:
+            if check_mode:
+                log(f"{iol_iourc} missing or invalid (Bug 7 --check failed).", "WARN")
+                fail_count += 1
+            elif dry_run:
+                log(f"Would generate {iol_iourc} via {iol_keygen} (Dry Run).", "APPLIED")
+                ok_count += 1
+            else:
+                res_k = subprocess.run([sys.executable, iol_keygen], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                if res_k.returncode == 0 and os.path.isfile(iol_iourc):
+                    os.chmod(iol_iourc, 0o644)
+                    log(f"Generated Cisco IOL license {iol_iourc} via CiscoIOUKeygen3.py.", "APPLIED")
+                    ok_count += 1
+                else:
+                    log(f"Failed generating {iol_iourc}: {res_k.stderr.strip() or res_k.stdout.strip()}", "WARN")
+                    fail_count += 1
+        else:
+            ok_count += 1
 
     return fail_count == 0, ok_count, fail_count
 

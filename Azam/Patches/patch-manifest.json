@@ -67,6 +67,14 @@
       "action": "bundle_hook_check",
       "markers": ["patch-export-limits.py", "Azam/Patches/apply-fixes.sh", "Azam-Patches/apply-fixes.sh"],
       "label": "Export archive limits"
+    },
+    {
+      "id": "WEBD_SQLITE_SINGLE_WRITER",
+      "target_glob": "install-pnetlab-*-resolute.sh",
+      "description": "Verify installer hooks pnetlab-webd SQLite WAL single-writer pool patch",
+      "action": "bundle_hook_check",
+      "markers": ["patch-webd-sqlite.py", "Azam/Patches/apply-fixes.sh"],
+      "label": "SQLite WAL writer pool"
     }
   ]
 }

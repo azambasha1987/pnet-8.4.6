@@ -1,0 +1,106 @@
+#!/bin/sh
+# pnet-docker-wrapper — PNetLab Docker CLI wrapper for Bug 20 (/node_shell.sh chmod root fix)
+# Diverted cleanly over /usr/bin/docker -> /usr/bin/docker.real by apply-optimizations.sh.
+# Marker checked by apply-optimizations.sh and test-suite.py: _PNET_DOCKER_WRAPPED=1
+
+set -eu
+
+SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+SELF_NAME=$(basename -- "$0")
+
+if [ "${_PNET_DOCKER_WRAPPED:-0}" = "1" ]; then
+    REAL_DOCKER="${SELF_DIR}/${SELF_NAME}.real"
+    [ -x "$REAL_DOCKER" ] || REAL_DOCKER="/usr/bin/docker.real"
+    exec "$REAL_DOCKER" "$@"
+fi
+export _PNET_DOCKER_WRAPPED=1
+
+REAL_DOCKER="${SELF_DIR}/${SELF_NAME}.real"
+if [ ! -x "$REAL_DOCKER" ]; then
+    REAL_DOCKER="/usr/bin/docker.real"
+fi
+if [ ! -x "$REAL_DOCKER" ]; then
+    echo "pnet-docker-wrapper: real docker binary not found at $REAL_DOCKER" >&2
+    exit 127
+fi
+
+# Find subcommand (skip global flags such as -H=..., -H <uri>, --context <name>)
+SUBCMD=""
+SUBCMD_IDX=0
+EXPECT_VAL=0
+IDX=0
+for ARG in "$@"; do
+    IDX=$((IDX + 1))
+    if [ "$EXPECT_VAL" -eq 1 ]; then
+        EXPECT_VAL=0
+        continue
+    fi
+    case "$ARG" in
+        -H|--host|-c|--context|-l|--log-level|--config)
+            EXPECT_VAL=1
+            continue
+            ;;
+        -*)
+            continue
+            ;;
+        *)
+            SUBCMD="$ARG"
+            SUBCMD_IDX=$IDX
+            break
+            ;;
+    esac
+done
+
+# Fast zero-fork passthrough for everything except `docker exec`
+if [ "$SUBCMD" != "exec" ]; then
+    exec "$REAL_DOCKER" "$@"
+fi
+
+# Inspect arguments following `exec`: only act when running chmod on /node_shell.sh
+# without an explicit -u / --user override.
+HAS_USER=0
+HAS_CHMOD=0
+HAS_NODESHELL=0
+POST_IDX=0
+for ARG in "$@"; do
+    POST_IDX=$((POST_IDX + 1))
+    [ "$POST_IDX" -le "$SUBCMD_IDX" ] && continue
+    case "$ARG" in
+        -u|--user|-u=*|--user=*)
+            HAS_USER=1
+            ;;
+        *chmod*)
+            HAS_CHMOD=1
+            ;;
+    esac
+    case "$ARG" in
+        */node_shell.sh*|*node_shell.sh*)
+            HAS_NODESHELL=1
+            ;;
+    esac
+done
+
+if [ "$HAS_USER" -eq 0 ] && [ "$HAS_CHMOD" -eq 1 ] && [ "$HAS_NODESHELL" -eq 1 ]; then
+    # Rebuild argv inserting `-u 0` immediately after `exec` without using arrays (POSIX sh)
+    NEW_IDX=0
+    set -- "$REAL_DOCKER" "$@"
+    # First arg is $REAL_DOCKER; target subcommand is at $((SUBCMD_IDX + 1))
+    TARGET_POS=$((SUBCMD_IDX + 1))
+    TOTAL=$#
+    REBUILT=""
+    # Use a temporary positional rebuild via shell loop by shifting $# items
+    I=1
+    while [ "$I" -le "$TOTAL" ]; do
+        CUR="$1"
+        shift
+        if [ "$I" -eq "$TARGET_POS" ]; then
+            set -- "$@" "$CUR" "-u" "0"
+        else
+            set -- "$@" "$CUR"
+        fi
+        I=$((I + 1))
+    done
+    exec "$@"
+fi
+
+exec "$REAL_DOCKER" "$@"

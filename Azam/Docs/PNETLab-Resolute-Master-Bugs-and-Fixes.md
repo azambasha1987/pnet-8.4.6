@@ -73,11 +73,11 @@ This document records **the 39 active `8.4.6resolute1` bugs, packaging gaps, and
     - When `Azam/eve-pnet` `pnet-extd` owns `:443/:80` (active service or `/etc/systemd/system/pnetlab-webd.socket.d/override.conf`), sets `trust_forwarded = yes` and preserves `pnet-extd` `:443/:80` ownership without reclaiming `pnetlab-webd.socket` (while preserving prior `ok=False` `--check` status).
     - On standalone Pure Go hosts, enforces `:443/:80` socket ownership and `trust_forwarded = no`.
 
-### Bug 7: Auxiliary Packaging Defects (`pnet_bgpparse.py` Shebang & Missing `iourc` in `.deb` `postinst`)
+### Bug 7: Auxiliary Packaging Defects (`pnet_*.py` Shebangs & Host `iourc` License Safeguard)
 - **Severity:** MEDIUM
-- **Component:** `/opt/unetlab/scripts/pnet_bgpparse.py`, `pnetlab-go` `.deb` `postinst`
-- **8.4.6resolute1 Status:** **UNFIXED** (`pnet_bgpparse.py` line 1 lacks `#!/usr/bin/env python3`; `postinst` does not invoke `CiscoIOUKeygen3.py`)
-- **Applied Fix:** `apply-fixes.py` injects `#!/usr/bin/env python3` into executable helper scripts missing a shebang.
+- **Component:** `/opt/unetlab/scripts/pnet_*.py`, `/opt/unetlab/addons/iol/bin/CiscoIOUKeygen3.py`, [apply-fixes.py](file:///E:/pnet-8.4.6/Azam/Patches/apply-fixes.py)
+- **8.4.6resolute1 Status:** **PARTIAL** (`install-pnetlab-8.4.6-resolute.sh` + `pnetlab-execd` `iolLicenseEnsure` handle `/opt/unetlab/addons/iol/bin/iourc`, while `pnet_bgpparse.py`, `pnet_enginedb.py`, `pnet_protodecode.py`, and `pnet_validation_transport.py` still lack `#!/usr/bin/env python3` and `.deb` `postinst` omits auto-generation on direct `dpkg -i` upgrades)
+- **Applied Fix:** `apply-fixes.py` injects `#!/usr/bin/env python3` into executable helper scripts missing a shebang and verifies/generates `/opt/unetlab/addons/iol/bin/iourc` via `/opt/unetlab/addons/iol/bin/CiscoIOUKeygen3.py` if absent or missing `[license]`.
 
 ---
 
@@ -189,8 +189,9 @@ This document records **the 39 active `8.4.6resolute1` bugs, packaging gaps, and
 
 ### Bug 20: `pnetlab-execd` `DockerExec` Runs `/node_shell.sh` Chmod Without `--user 0` on Non-Root Containers
 - **Severity:** HIGH (Containers defaulting to a non-root user, e.g., `splunk:9.4` with `User=ansible`, fail `docker exec chmod +x /node_shell.sh`: `Operation not permitted`, `rc=1`)
-- **Component:** `/usr/sbin/pnetlab-execd` (`chmod_node_shell` at `0x44a516`)
-- **8.4.6resolute1 Status:** **UNFIXED** (Binary kept untouched under Policy 1A; Upstream Go Patch Spec §6.2; mitigated for `splunk:9.4` in Bug 30 image wrapper)
+- **Components:** `/usr/sbin/pnetlab-execd` (`chmod_node_shell` at `0x44a516`), [pnet-docker-wrapper](file:///E:/pnet-8.4.6/Azam/Patches/overlays/pnet-docker-wrapper), [apply-optimizations.sh](file:///E:/pnet-8.4.6/Azam/Patches/apply-optimizations.sh)
+- **8.4.6resolute1 Status:** **UNFIXED IN `pnetlab-execd` / FIXED AT RUNTIME BY `pnet-docker-wrapper`**
+- **Applied Fix:** [pnet-docker-wrapper](file:///E:/pnet-8.4.6/Azam/Patches/overlays/pnet-docker-wrapper) (`dpkg-divert`ed over `/usr/bin/docker` -> `/usr/bin/docker.real`) intercepts `docker exec` invocations running `chmod` on `/node_shell.sh` without an explicit `-u`/`--user` flag and automatically injects `-u 0` so non-root containers initialize cleanly; upstream `pnetlab-execd` remediation remains tracked in §6.2.
 
 ### Bug 21: `dockerFamily.Start` (`eth0` Bridge Collision, `mtu: 9000` & Minimal-Container `ip` Dependency) + `device/docker.yml` Defaults
 - **Severity:** HIGH (Containers attached on `docker` `bridge` network fail `netns_move guest="eth0"`: `RTNETLINK answers: File exists`, `rc=254`; minimal images like `splunk:9.4` lack `iproute2`; `device/docker.yml` defaults `mtu: 9000` and `console_2nd: rdp`)
@@ -203,7 +204,7 @@ This document records **the 39 active `8.4.6resolute1` bugs, packaging gaps, and
 - **Components:** `/usr/sbin/pnetlab-execd`, [pnet-sat-orphan-cleanup.py](file:///E:/pnet-8.4.6/Azam/Patches/scripts/pnet-sat-orphan-cleanup.py), [pnet-sat-orphan-cleanup.service](file:///E:/pnet-8.4.6/Azam/Patches/services/pnet-sat-orphan-cleanup.service), [apply-optimizations.sh](file:///E:/pnet-8.4.6/Azam/Patches/apply-optimizations.sh)
 - **Applied Fix:**
   - Extended `pnet-sat-orphan-cleanup.py` with `--master-safe` mode (fail-closed read-only SQLite query against `/var/lib/pnetlab/db/pnetlab.db?mode=ro` checking `node_sessions.node_session_running != 0`): only reaps IOL processes (`iol_wrapper`/`i86bi_*`) whose `(lab_session, node_session)` has stopped/vanished and unheld `DOWN` `vunl*` TAPs after a `>= 120s` two-sweep confirmation window (`MASTER_STATE_FILE=/run/pnet-master-iol-cleanup.json`).
-  - Enabled `pnet-sat-orphan-cleanup.timer` on both Master (`--master-safe`) and Satellite roles cleanly.
+  - Enabled `pnet-sat-orphan-cleanup.timer` (`OnBootSec=2min`, `OnUnitActiveSec=2min`) on both Master (`--master-safe`) and Satellite roles cleanly.
 
 ### Bug 23: `pnetlab-webd` `session.LockFile` 25s Contention & Stale `*.lock.flock` Debris
 - **Severity:** HIGH (Exclusive per-lab `.lock.flock` acquisition across blocking calls causes 25s HTTP 400 timeouts on `linkstats`/`placements`/`wifi`/`annotations`/`nodes/start` and accumulates zero-byte `*.lock.flock` debris)
@@ -212,8 +213,9 @@ This document records **the 39 active `8.4.6resolute1` bugs, packaging gaps, and
 
 ### Bug 24: `pnetlab-webd` SQLite `store.Open` `SetMaxOpenConns(8)` (`"sqlite3: database is locked"`)
 - **Severity:** HIGH (`store.Open` at `0x4142b6` passes `8` to `SetMaxOpenConns` alongside WAL + `busy_timeout(5000)`, triggering `webauth: session renew failed for "admin": sqlite3: database is locked` under concurrent writer bursts)
-- **Component:** `/usr/sbin/pnetlab-webd` (`store.Open`)
-- **8.4.6resolute1 Status:** **UNFIXED** (Binary kept untouched under Policy 1A; Upstream Go Patch Spec §6.2)
+- **Components:** `/usr/sbin/pnetlab-webd` (`store.Open`), [patch-webd-sqlite.py](file:///E:/pnet-8.4.6/Azam/Patches/scripts/patch-webd-sqlite.py)
+- **8.4.6resolute1 Status:** **UNFIXED UPSTREAM / BINARY-PATCHED BY `patch-webd-sqlite.py`**
+- **Applied Fix:** [patch-webd-sqlite.py](file:///E:/pnet-8.4.6/Azam/Patches/scripts/patch-webd-sqlite.py) parses x86-64 `.gopclntab` function boundaries for `pnetlab/go/internal/store.Open`, validates the single `call database/sql.(*DB).SetMaxOpenConns` call site, and atomically patches `mov $8, %ebx` -> `mov $1, %ebx` (`0x4142b7`), enforcing single-writer SQLite WAL pool serialization without rebuilding `pnetlab-webd`.
 
 ### Bug 25: Cat9Kv Doppler XML `<port_count>` Mismatch (All 6 Scripts), `cat9kv.yml` Resource Bloat, & Missing `shutdown: 1` (`cat9kv*`, `c9800cl`)
 - **Severity:** HIGH (All 6 Cat9Kv scripts — `prep_cat9kv.sh` `<port_count>8`, `init_cat9kv.sh` `<port_count>8`, `prep_cat9kvuadp.sh` `<port_count>24`, `init_cat9kvuadp.sh` `<port_count>24`, `prep_cat9kvq200.sh` `<port_count>24`, and `init_cat9kvq200.sh` `<port_count>24` — disagree with `$(seq 1 25)`; base `cat9kv.yml` retains `cpulimit: 1`, `-vga std -usbdevice tablet`, no `shutdown: 1`, no `-cpu host`, and no `virtio-balloon-pci`; `cat9kvuadp`, `cat9kvq200`, `c9800cl` omit `shutdown: 1`)
