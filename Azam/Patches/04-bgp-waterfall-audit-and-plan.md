@@ -35,10 +35,10 @@
 
 ---
 
-## 2. Universal Implementation Plan (`Azam-Patches/`)
+## 2. Universal Implementation Plan (`Azam/Patches/`)
 
-### 2.1 Files to Add / Update (Strictly Inside `Azam-Patches/`)
-1. **`Azam-Patches/scripts/patch-bgp-waterfall.py`** (supports `--dry-run`, `--check`, `--rollback`, `--root <dir>`):
+### 2.1 Files to Add / Update (Strictly Inside `Azam/Patches/`)
+1. **`Azam/Patches/scripts/patch-bgp-waterfall.py`** (supports `--dry-run`, `--check`, `--rollback`, `--root <dir>`):
    - **Backend (`pnet_bgpparse.py`):**
      - Support dual-stack **IPv6 unicast** prefixes & IPv6 next-hops in both `parse()` and `parse_detail()` (including IPv6 next-hop `%scope` stripping and mixed IPv4/IPv6 Router-ID extraction).
      - Recognize Arista EOS **`LocPref`** column header (`header.find("LocPref")` fallback) alongside `"LocPrf"`.
@@ -47,14 +47,14 @@
      - Keep every existing self-test in `pnet_bgpparse.py` intact and add self-tests for IPv6 Stage-1/Stage-2, EOS `LocPref`, FRR `best (Older Path)`, confederations `(65010 65020)`, same-AS vs cross-AS MED, and neighbor-IP tiebreak.
    - **Frontend & CSS (`pnetlab-bgp-waterfall.css`, `themes/*/index.html`, JS overlay loader):**
      - Patch `pnetlab-bgp-waterfall.css` universally: Light/Solarized theme-safe tokens (`body:not(.pnq-dark)` / `--pnq-panel-bg` contrast fallbacks instead of `#bcd9f5`/`#cfe6fb`), clean `z-index` stacking above top-right chrome, and responsive mobile/narrow viewport width rules.
-     - Deploy `Azam-Patches/overlays/pnetlab-bgp-waterfall-enhancements.js` (`?v=azambw1`) cleanly into `themes/*/js/` and `themes/*/index.html` while preserving existing `?v=...` tags (`?v=azam3`, `?v=azampi1`, `?v=azamov1`).
-2. **`Azam-Patches/overlays/pnetlab-bgp-waterfall-enhancements.js`** (100% Pure Vanilla JS + scoped CSS, event-driven `MutationObserver` scoped lightly or delegated on `.bw-modal` launch):
+     - Deploy `Azam/Patches/overlays/pnetlab-bgp-waterfall-enhancements.js` (`?v=azambw1`) cleanly into `themes/*/js/` and `themes/*/index.html` while preserving existing `?v=...` tags (`?v=azam3`, `?v=azampi1`, `?v=azamov1`).
+2. **`Azam/Patches/overlays/pnetlab-bgp-waterfall-enhancements.js`** (100% Pure Vanilla JS + scoped CSS, event-driven `MutationObserver` scoped lightly or delegated on `.bw-modal` launch):
    - **Stage-1 Live Search & Filter Bar:** Instant prefix / next-hop filter input + `All` / `Multi-path (>1)` / `RIB-Fail` / `ECMP` filter pills injected cleanly above `.bw-list`.
    - **Viewport Clamp + `Escape` Key + Header Maximize Toggle:** Clamps drag/open coordinates cleanly below the top chrome (`top >= 58px`, inside viewport bounds), supports `Esc` to close the focused `.bw-modal`, and adds `⤢` Maximize/Restore button in `.bw-bar`.
    - **Pre-Check Rung & Accurate Tiebreak Copy:** Prepends a `"0 · Valid Next-Hop Reachability"` summary pill when any path has `valid === false`, and replaces erroneous `"Only candidate — best by default."` whenever `paths.length > 1` with `"Resolved by oldest eBGP path / device tiebreaker"`.
    - **`Copy MD` & `Export JSON` Buttons:** Copies a clean Markdown decision-ladder table (`Prefix`, `Winner`, `Decided At`, all rungs & candidate path attributes) or downloads/copies JSON.
    - **`window.__pnqBwEnhancer` hook** for automated offline & live Chrome/Firefox verification.
-3. **`Azam-Patches/apply-fixes.py` & `Azam-Patches/scripts/test-suite.py`:**
+3. **`Azam/Patches/apply-fixes.py` & `Azam/Patches/scripts/test-suite.py`:**
    - Register `patch-bgp-waterfall.py` in `HOST_PATCH_SCRIPTS` and add `Optimization 34` verification check.
 
 ---

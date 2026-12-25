@@ -30,10 +30,10 @@
 
 ---
 
-## 2. Universal Implementation Plan (`Azam-Patches/`)
+## 2. Universal Implementation Plan (`Azam/Patches/`)
 
-### 2.1 Files to Add / Update (Strictly Inside `Azam-Patches/`)
-1. **`Azam-Patches/scripts/patch-rack-view.py`** (supports `--dry-run`, `--check`, `--rollback`, `--root <dir>`):
+### 2.1 Files to Add / Update (Strictly Inside `Azam/Patches/`)
+1. **`Azam/Patches/scripts/patch-rack-view.py`** (supports `--dry-run`, `--check`, `--rollback`, `--root <dir>`):
    - **Backend (`pnet_racklayout.py`):**
      - Extend `classify()` for **FRR**, **VyOS**, **Arista cEOS**, **Nokia SR Linux / TiMOS**, **MikroTik**, **SONiC**, **Linux / Ubuntu / Alpine / NetDevOps**, and **VPCS**, preserving all existing Cisco/Arista/Juniper/Firewall classifications & border colors.
      - Refine `build_faceplate()` multi-slot handling cleanly without breaking single-slot ordinal slots `0..7` (so existing self-tests remain 100% intact while multi-slot `Gi1/0` never steals `Gi0/1`).
@@ -41,13 +41,13 @@
    - **Frontend Chunk + CSS (`themes/*/islands/js/chunk.*.js` matching `"pnq-rack-panel"`, `pnetlab-topology-overlay.css`, `themes/*/index.html`):**
      - Dynamically locate any Rack View island chunk containing `"pnq-rack-panel"` (zero hardcoded chunk hashes): patch drag clamping (`top >= 58px`) and per-lab `localStorage` scoping (`pnq_rack_map::<lab>`).
      - Update `pnetlab-topology-overlay.css` (`/* AZAM-PATCH:RK-CSS */`): raise `#pnq-rack-panel` `z-index` to `100095`, make `.pnq-rack-canvas` theme-aware (`var(--pnq-input-bg)`), and add crisp Light/Solarized SVG & bar styling.
-     - Deploy `Azam-Patches/overlays/pnetlab-rack-view-enhancements.js` (`?v=azamrk1`) cleanly into `themes/*/js/` and `themes/*/index.html` while preserving existing `?v=...` tags (`?v=azam3`, `?v=azampi1`, `?v=azamov1`, `?v=azambw1`).
-2. **`Azam-Patches/overlays/pnetlab-rack-view-enhancements.js`** (100% Pure Vanilla JS + scoped CSS, zero runtime CPU/RAM when closed):
+     - Deploy `Azam/Patches/overlays/pnetlab-rack-view-enhancements.js` (`?v=azamrk1`) cleanly into `themes/*/js/` and `themes/*/index.html` while preserving existing `?v=...` tags (`?v=azam3`, `?v=azampi1`, `?v=azamov1`, `?v=azambw1`).
+2. **`Azam/Patches/overlays/pnetlab-rack-view-enhancements.js`** (100% Pure Vanilla JS + scoped CSS, zero runtime CPU/RAM when closed):
    - **`Auto-Group by Role` Button:** Reads node faceplates (`switch`/`router`/`firewall`/`generic`) inside `Unassigned` and populates the JSON Rack Map cleanly (`Rack-SW`, `Rack-RTR`, `Rack-FW`, `Rack-Host`) in 1 click, triggering re-render without manual dragging.
    - **Live Unit / Interface Search Box:** Highlights matching `.rv-unit` / `.rv-port[data-if]` and dims non-matching units/cables in real time.
    - **`Download SVG`, `Copy MD`, & `Export JSON` Buttons + `⤢` Maximize + `Esc` Close:** Exports portable standalone SVG (respecting Dark or Light backdrop), Markdown rack/port inventory, or Rack Map JSON.
    - **`window.__pnqRkEnhancer` hook** for offline and live Chrome + Firefox E2E verification.
-3. **`Azam-Patches/apply-fixes.py` & `Azam-Patches/scripts/test-suite.py`:**
+3. **`Azam/Patches/apply-fixes.py` & `Azam/Patches/scripts/test-suite.py`:**
    - Register `patch-rack-view.py` in `HOST_PATCH_SCRIPTS` and add `Optimization 35` verification check.
 
 ---

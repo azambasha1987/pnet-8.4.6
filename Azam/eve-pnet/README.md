@@ -35,7 +35,7 @@ Every item recorded here was verified directly against:
 - **Partially Implemented / Enhancement Items Selected:** 6 (`GAP-03`, `GAP-05`, `GAP-08`, `GAP-09`, `GAP-10`, `GAP-11`)
 - **Total Selected Items:** 11
 
-| Domain | Selected EVE-NG Pro Capabilities | PNETLab Go `8.4.1` Status | Priority |
+| Domain | Selected EVE-NG Pro Capabilities | PNETLab Go `8.4.6` Status | Priority |
 | :--- | :--- | :--- | :--- |
 | **Lab Config Management** | Multi-Configuration Sets (`GAP-01`: named sets, per-node mixing, `.zip`/`.txt` import-export, script timeout) | **Native in `8.4.6`** (`/api/labs/session/multi_cfg/*` + `RUNNING_FILE`; `eve-pnet` legacy pill retired) | P0 (Native) |
 | **Consoles & User Policy** | Forced Console Mode per User (`GAP-02`: `any` / `native` / `html5` / `html5-desktop`) | **Missing** (users freely toggle `set_html5`) | P1 |

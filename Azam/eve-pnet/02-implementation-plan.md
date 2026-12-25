@@ -1,15 +1,15 @@
-# Implementation Plan: Self-Contained Pure-Go Patch Bundle (`eve-pnet/`) for Selected Features (`GAP-01` – `GAP-11`)
+# Implementation Plan: Self-Contained Pure-Go Patch Bundle (`Azam/eve-pnet/`) for Selected Features (`GAP-01` – `GAP-11`)
 
-**Target Platform:** `pnetlab-go 8.4.1resolute1` (Ubuntu 26.04 LTS "Resolute") + `Azam-Patches`  
-**Scope:** Strictly the **11 user-selected items** (`GAP-01` – `GAP-11`) with zero-overhead Go optimizations and zero-blocker safeguards.  
-**Core Isolation Rule:** **Zero modifications to existing repository code or packages** (`pnetlab-debs/`, `install-pnetlab-8.4.1-resolute.sh`, `Azam-Patches/`, `Azam-Docs/`, `oci-images.json`). All source code, binaries, UI overlays, systemd units, and the patch applier live exclusively inside `f:\pnet-go\eve-pnet\` and are deployed/reverted via an `Azam-Patches`-style patch engine (`apply-eve-pnet.sh` / `apply-eve-pnet.py`).  
+**Target Platform:** `pnetlab-go 8.4.6resolute1` (Ubuntu 26.04 LTS "Resolute") + `Azam/Patches`  
+**Scope:** Strictly the **11 user-selected items** (`GAP-01` – `GAP-11`) updated for `8.4.6` native parity (`GAP-01` & `GAP-07` retired onto `8.4.6` native UIs; `GAP-06` narrowed to `nat0` + collision scan) with zero-overhead Go optimizations and zero-blocker safeguards.  
+**Core Isolation Rule:** **Zero modifications to existing upstream packages or unrelated directories** (`pnetlab-debs/`, `Azam/Docs/`, `oci-images.json`). All source code, binaries, UI overlays, systemd units, and the patch applier live exclusively inside `E:\pnet-8.4.6\Azam\eve-pnet\` and are deployed/reverted via an `Azam/Patches`-style patch engine (`apply-eve-pnet.sh` / `apply-eve-pnet.py`) hooked post-verification in `install-pnetlab-8.4.6-resolute.sh`.  
 **Performance & Blocker Guarantee:** `pnet-extd` runs at **`~6–10 MB` RSS** (`GOMEMLIMIT=16MiB`, `MemoryMax=32M`, `0.0%` idle CPU), all UI/console/CLI features add **0 MB permanent server RAM**, and an automatic **`OnFailure=eve-pnet-failsafe.service`** ensures PNETLab `:443` access can **never** be blocked.
 
 ---
 
-## 1. Non-Invasive Patch-Bundle Architecture (`eve-pnet/` Isolation)
+## 1. Non-Invasive Patch-Bundle Architecture (`Azam/eve-pnet/` Isolation)
 
-Just like `Azam-Patches/` applies hotfixes cleanly on top of the stock `pnetlab-go` `.deb` without altering upstream source, **`eve-pnet/` is a 100% self-contained, reversible feature pack**.
+Just like `Azam/Patches/` applies hotfixes cleanly on top of the stock `pnetlab-go` `.deb` without altering upstream source, **`Azam/eve-pnet/` is a 100% self-contained, reversible feature pack**.
 
 ### 1.1 `eve-pnet/` Directory Layout
 ```text
@@ -24,7 +24,7 @@ eve-pnet/
 ├── eve-pnet-manifest.json                 # Declarative manifest + SHA-256 hashes
 ├── apply-eve-pnet.sh                      # One-command applier (--apply/--dry-run/--check/--rollback/--quiesce-ingress/--reconcile/--satellite)
 ├── apply-eve-pnet.py                      # Idempotent patcher, ingress auto-detect, /var/lib/eve-pnet/backups/ & verifier
-├── test-eve-pnet.py                       # Automated verification, failsafe, Azam-Patches coexistence & resource-budget suite
+├── test-eve-pnet.py                       # Automated verification, failsafe, Azam/Patches coexistence & resource-budget suite
 ├── go/                                    # Pure-Go source module (GOOS=linux GOARCH=amd64 CGO_ENABLED=0)
 │   ├── go.mod
 │   ├── cmd/
@@ -34,7 +34,7 @@ eve-pnet/
 │   └── internal/
 │       ├── auth/                          # Loopback 127.0.0.1:8024 /api/auth cache (3-5s TTL, max 256) + RBAC + policy
 │       ├── proxy/                         # Raw net.Conn WebSocket splicer (32KB sync.Pool) + FlushInterval:-1 + in-memory /ext/loader.js HTML injector
-│       ├── configsets/                    # GAP-01: Multi-config sets, tag apply, diff, lint, 2-worker opt-in push, pack export
+│       ├── configsets/                    # GAP-01 backend (retired in 8.4.6 UI; opt-in legacy mode)
 │       ├── logicalmap/                    # GAP-03: Multi-tab SVG/PNG diagrams (/api/ext/logicalmap/image), hotspots, status LEDs
 │       ├── firstmac/                      # GAP-04: Vendor OUI MAC generator + multi-NIC (eth0/eth1+) override
 │       ├── bpfwatch/                      # GAP-05: Zero-copy kernel cBPF counters (getsockopt PACKET_STATISTICS)
@@ -47,7 +47,7 @@ eve-pnet/
 ├── ui/                                    # Same-origin /ext/ Vanilla ES Modules (CSP-clean, zero disk edits to html/islands)
 │   ├── loader.js                          # In-proxy injected lazy router attaching via verified DOM hooks (#pnq-html5-toggle, .svelte-flow__node.selected)
 │   ├── main-ext/                          # Dashboard extensions (users.js, system.js, network.js, devices.js)
-│   ├── lab-ext/                           # Lab canvas extensions (configsets, first-mac, logicalmap, bpf-builder, split-open)
+│   ├── lab-ext/                           # Lab canvas extensions (first-mac, logicalmap, bpf-builder, split-open; legacy configsets opt-in)
 │   └── console-ext/                       # GAP-10, GAP-11 (split presets, zero-drop reparent, diff, filters, VNC keystroke paste)
 ├── overlays/                              # Host runtime hooks deployed cleanly (backups in /var/lib/eve-pnet/backups/)
 │   ├── eve-pnet-qemu-mac-hook             # Installed at /usr/local/sbin/; /opt/qemu-<ver>/bin/qemu-system-* symlinked -> execs /usr/bin/qemu-system-* (pnet-qemu-wrapper)
@@ -65,16 +65,16 @@ eve-pnet/
     └── eve-pnet-selfheal
 ```
 
-### 1.2 Apply, Full `pnet-go` & `Azam-Patches` Coexistence, and Zero-Blocker Rollback
-1. **No Existing Repo Files Modified:** `Azam-Patches/`, `install-pnetlab-8.4.1-resolute.sh`, and `pnetlab-debs/` remain completely untouched in `f:\pnet-go`. *(Fresh-install order: run `install-pnetlab-8.4.1-resolute.sh` first before copying/applying `eve-pnet/`, so `verify_bundle()` does not flag `eve-pnet/` files.)*
-2. **Deep-Audit Conflict Elimination Matrix (`pnetlab-go 8.4.1resolute1` + `Azam-Patches`):**
-   - **Zero Disk Edits to Fingerprinted Upstream UI/Binaries (`pnet-azam-selfheal` Safe):** `Azam-Patches` tracks SHA-256 hashes (`IDX_SHA`, `THM_IDX_SHA`, `LAB_SHELL_SHA`, `WEBD_SHA`) of `main/index.html`, `themes/default/index.html`, `themes/default/islands/js/lab-shell.*.js`, and `/usr/sbin/pnetlab-webd`, AND deletes all `*.orig` files under `/opt/unetlab/html/`, `/opt/unetlab/scripts/`, and `/opt/ovf/` during upgrades. Therefore, `eve-pnet`:
+### 1.2 Apply, Full `pnet-8.4.6` & `Azam/Patches` Coexistence, and Zero-Blocker Rollback
+1. **Installer Execution Ordering & Bundle Verification:** `pnetlab-debs/` remains untouched in `E:\pnet-8.4.6`. Inside `install-pnetlab-8.4.6-resolute.sh`, `verify_bundle()` excludes `.git/` and `Azam/`, `Azam/Patches/apply-fixes.sh` executes **pre-verification**, and `Azam/Customization` + `Azam/eve-pnet/apply-eve-pnet.sh` execute **post-verification** (after `webd_holds_web_ports` passes cleanly).
+2. **Deep-Audit Conflict Elimination Matrix (`pnetlab-go 8.4.6resolute1` + `Azam/Patches`):**
+   - **Zero Disk Edits to Fingerprinted Upstream UI/Binaries (`pnet-azam-selfheal` Safe):** `Azam/Patches` tracks SHA-256 hashes (`IDX_SHA`, `THM_IDX_SHA`, `LAB_SHELL_SHA`, `WEBD_SHA`) of `main/index.html`, `themes/default/index.html`, `themes/default/islands/js/lab-shell.*.js`, and `/usr/sbin/pnetlab-webd`, AND deletes all `*.orig` files under `/opt/unetlab/html/`, `/opt/unetlab/scripts/`, and `/opt/ovf/` during upgrades. Therefore, `eve-pnet`:
      - Makes **zero disk edits** to any HTML file, `lab-shell.*.js`, or `/usr/sbin/pnetlab-webd`. Instead, `pnet-extd` injects `<script type="module" src="/ext/loader.js?v=..."></script>` **in-memory** on HTML responses for `main/index.html`, `themes/default/index.html`, and `console/console.html` (`<0.05 ms`, uncompressed upstream fetch from `127.0.0.1:8024`). All backups go strictly to **`/var/lib/eve-pnet/backups/`** (never `.orig` inside `/opt/unetlab/`).
-     - Keeps all `Azam-Patches` JS (`patch-console-names.py`, `patch-canvas-fitview.py`, `patch-deco-styles.py`, `patch-lab-layout.py`) and ELF (`patch-path-validator.py`, `patch-export-limits.py`) `--check` gates 100% green and preserves `#<node_name>` URL fragments, Fit View centering, and `window.PnqLayout`.
-   - **Symlink Rule for `pnet-qemu-wrapper` (`apply-optimizations.sh` Safe):** `Azam-Patches` skips symlinks (`if [ -L "$_qopt" ]; then continue; fi`) inside `/opt/qemu-*/bin/qemu-system-*` and checks byte-equality of `/usr/bin/qemu-system-x86_64` against `pnet-qemu-wrapper`. Putting a regular file at `/opt/qemu-<ver>/bin/qemu-system-*` would cause `Azam-Patches` to wrap it inside `pnet-qemu-wrapper` as `.real`! Therefore, `eve-pnet` installs `eve-pnet-qemu-mac-hook` at `/usr/local/sbin/eve-pnet-qemu-mac-hook` and points `/opt/qemu-<ver>/bin/qemu-system-{x86_64,i386}` to it as a **symlink** (`ln -sfn`), leaving `/usr/bin/qemu-system-*` byte-identical to `pnet-qemu-wrapper` and keeping `99-pnet-tap.rules` + `vhost=on`/`mq=on` optimizations intact.
-   - **Preventing `Azam-Patches` `:443` Ingress Contention:** `Azam-Patches` `_reconcile_web_ingress()` resets `trust_forwarded = no` and unmasks `pnetlab-webd.socket` onto `:443/:80` when `apache2` is inactive:
-     - On **APT upgrades**, `eve-pnet-postupgrade.service` runs `After=pnet-azam-postupgrade.service` and runs `--reconcile` (re-masking `pnetlab-webd.socket`, restoring `trust_forwarded = yes`, re-verifying QEMU symlinks, and re-signing `docker_dind.yml`).
-     - On **manual `Azam-Patches/apply-fixes.sh` runs**, run `sudo bash eve-pnet/apply-eve-pnet.sh --quiesce-ingress` first (so `pnet-extd` temporarily yields `:443` while `apply-fixes.py` finishes cleanly), then `sudo bash eve-pnet/apply-eve-pnet.sh --reconcile` afterward.
+     - Keeps all `Azam/Patches` JS (`patch-console-names.py`, `patch-canvas-fitview.py`, `patch-deco-styles.py`) and ELF (`patch-path-validator.py`, `patch-export-limits.py`) `--check` gates 100% green and preserves `#<node_name>` URL fragments and Fit View centering.
+   - **Symlink Rule for `pnet-qemu-wrapper` (`apply-optimizations.sh` Safe):** `Azam/Patches` skips symlinks (`if [ -L "$_qopt" ]; then continue; fi`) inside `/opt/qemu-*/bin/qemu-system-*` and checks byte-equality of `/usr/bin/qemu-system-x86_64` against `pnet-qemu-wrapper`. Putting a regular file at `/opt/qemu-<ver>/bin/qemu-system-*` would cause `Azam/Patches` to wrap it inside `pnet-qemu-wrapper` as `.real`! Therefore, `eve-pnet` installs `eve-pnet-qemu-mac-hook` at `/usr/local/sbin/eve-pnet-qemu-mac-hook` and points `/opt/qemu-<ver>/bin/qemu-system-{x86_64,i386}` to it as a **symlink** (`ln -sfn`), leaving `/usr/bin/qemu-system-*` byte-identical to `pnet-qemu-wrapper` and keeping `99-pnet-tap.rules` + `vhost=on`/`mq=on` optimizations intact.
+   - **Preventing `Azam/Patches` `:443` Ingress Contention:** `Azam/Patches` `_is_pnet_extd_reverse_proxy()` detects active `pnet-extd.service` cleanly alongside `_reconcile_web_ingress()`:
+     - On **APT upgrades**, `eve-pnet-postupgrade.service` runs `After=pnet-azam-postupgrade.service` and executes `eve-pnet-selfheal` (auto-detecting `/etc/pnetlab/role.conf`, preserving Master `pnet-extd` or enforcing Satellite teardown).
+     - On **manual `Azam/Patches/apply-fixes.sh` runs** where ingress needs manual reset, run `sudo bash Azam/eve-pnet/apply-eve-pnet.sh --quiesce-ingress` if needed and `sudo bash Azam/eve-pnet/apply-eve-pnet.sh --reconcile` afterward.
    - **Protecting `pnetlab-host-tune`, `zz-pnetlab-qemu.conf`, & `.unl` Sanitizer:** `eve-pnet` never touches `/etc/udev/rules.d/80-ifupdown.rules`, CPU affinity units (`pnetlab-host-tune plan`), `/etc/sysctl.d/zz-pnetlab-qemu.conf`, `halt_poll_ns`, `THP`, or `systemd-networkd` masks. All per-lab `eve-pnet` state lives outside `.unl` XML in `/opt/unetlab/data/eve-pnet/` keyed by `<lab-uuid>`, so `pnet-sanitize-labs.py` (`SANITIZER_VERSION >= 8`) can never strip or collide with `eve-pnet` metadata, and all `eve-pnet` lab writes acquire `<lab>.unl.lock.flock` identically to `pnetlab-webd`.
    - **Docker Manifest Signing & `netcfg` / `ovfstartup` Boot Ordering:** Verified in Sections `GAP-06`, `GAP-07`, and `GAP-08` below (auto-signing `docker_dind.yml` via `pnetlab-template-sign`, JSON-merging `daemon.json` with `default-address-pools`, reconciling `nat0` across `pnet-fwd-reconcile.sh`, and placing IPv6 in `/etc/network/interfaces.d/90-eve-pnet-ipv6` so `pnetlab-netcfg.sh`'s single-stanza `pnet0` assertion never fails).
 3. **Apply on Master (`sudo bash eve-pnet/apply-eve-pnet.sh`):**
@@ -83,8 +83,8 @@ eve-pnet/
    - Installs `bin/*` (`pnet-extd`, `pnet-extctl`, `dc`), installs `/usr/local/sbin/eve-pnet-qemu-mac-hook` + symlinks `/opt/qemu-<ver>/bin/qemu-system-{x86_64,i386}`, deploys `/opt/unetlab/html/ext/`, deploys `docker_dind.yml` + runs `pnetlab-template-sign`, and installs systemd units (`pnet-extd`, `eve-pnet-failsafe`, `eve-pnet-netapply`, `eve-pnet-postupgrade`).
 4. **Zero-Blocker Failsafe (`OnFailure=eve-pnet-failsafe.service`):**
    - If `pnet-extd.service` ever fails to bind or crashes, `eve-pnet-failsafe.service` automatically unmasks and restarts `pnetlab-webd.socket` directly onto `:443/:80` (`<1s`) so PNETLab itself is **never inaccessible**.
-5. **Apply on Satellites (`--satellite`) & Clean Rollback (`--rollback`):**
-   - `--satellite` deploys only `pnet-extctl` and `eve-pnet-qemu-mac-hook` symlinks (zero web daemon on Satellites; never creates `/dev/shm/pnet-trace/` or `vunl*`/`vnet*` orphans).
+5. **Apply on Satellites (`--satellite` / Auto-Detected `/etc/pnetlab/role.conf`) & Clean Rollback (`--rollback`):**
+   - When `--satellite` is passed **or** `/etc/pnetlab/role.conf` sets `role = satellite`, `apply-eve-pnet.py` deploys only `pnet-extctl` and `eve-pnet-qemu-mac-hook` symlinks (zero web daemon on Satellites, tearing down `pnet-extd` & `override.conf` if transitioning via `pnet-satellite-join`).
    - `--rollback` stops `pnet-extd`, restores every backed-up file from `/var/lib/eve-pnet/backups/` (including QEMU symlinks, `webd.conf`, network configs, and `pnetlab-webd.socket`), removes `/usr/local/lib/eve-pnet/` and `/opt/unetlab/html/ext/`, and puts `pnetlab-webd` back on `:443/:80`.
 
 ---
@@ -116,19 +116,15 @@ eve-pnet/
 - Build `eve-pnet/build.sh` (`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w"`) + `eve-pnet-manifest.json` SHA-256 generator.
 - Build `go/cmd/pnet-extd` (raw WebSocket splicing, `GOMEMLIMIT=16MiB`, failsafe unit), `apply-eve-pnet.py`, `apply-eve-pnet.sh`, and self-healing hooks.
 
-#### `GAP-01`: Multi-Configuration Sets (Zero-Wipe Option + Tag Apply)
+#### `GAP-01`: Multi-Configuration Sets *(Native in `8.4.6` — Legacy UI Retired)*
+- **8.4.6 Parity Update:** PNETLab `8.4.6resolute1` implemented native Config Sets (`/api/labs/session/multi_cfg/*` + `RUNNING_FILE` in `config_*.py`), so `ui/lab-ext/lab-ext.js` no longer mounts the `Config Sets` pill by default (`localStorage.eve_pnet_legacy_configsets='1'` opt-in only). Historical Go design (`internal/configsets`):
 - **Go (`internal/configsets`):** Store sets in `/opt/unetlab/data/eve-pnet/configsets/<lab-uuid>/<set-name>/<node-id>.cfg` + `manifest.json` (`active_set`, `per_node_set`, `config_script_timeout`).
 - **Endpoints:** `GET /api/ext/configsets`, `POST /api/ext/configsets/{create,rename,delete,apply,reset,export_pack,import_pack,node_set,tag_apply,timeout,diff,live_push}`.
-- **PNETLab Go Enhancements:**
-  - **Default Zero-RAM Apply:** Writes `.cfg` files directly to PNETLab's startup-config slot (`0 MB`, `<2 ms`).
-  - **Tag-Based Apply:** Filter target nodes by PNETLab's existing node `tags` (`smart_annotations`, e.g., apply `BGP-Fault` only to `core` nodes).
-  - **Opt-In Live Push (No Heavy VM Reboot):** Optional manual **"Live Apply"** button using `pnet-pushconfig.py` / `config_*.py`, capped by a **2-worker Go semaphore** so heavy `nxosv9k`/`cat9kv` VMs aren't rebooted and Python workers never spike RAM.
-  - **Safety & Portability:** Auto-snapshot current configs into `_pre_apply` before overwrite; lint `.txt`/`.zip` imports against lab nodes/interfaces; export/import lightweight **Config-Set Packs** (`.zip`/`.json`, **0 ms impact** on normal `/api/export`).
-- **UI (`ui/lab-ext/configsets.js`):** Config Set toolbar (`+ New`, `Rename`, `Delete`, `Diff`, `Apply by Tag`, `Live Push`, `Import/Export Pack`, `Reset`, `Script Timeout`) + per-node dropdown.
+- **UI (`ui/lab-ext/configsets.js`):** Config Set toolbar (opt-in legacy mode in `8.4.6`).
 
 #### `GAP-04`: Custom NIC MAC Pinning (`first_eth_mac` + Multi-NIC)
 - **Go (`internal/firstmac`):** Validate strict unicast IEEE MAC, provide **"Generate Valid MAC"** with vendor OUI presets (Cisco/F5/PaloAlto/VMware), and allow optional MAC pinning on **`eth0` and secondary NICs (`eth1`+)** for HA firewalls (`ASAv`/`FTD`/`PA`/`vSRX`). Stored outside `.unl` XML in `/opt/unetlab/data/eve-pnet/first-mac/<lab-uuid>.json` (immune to `pnet-sanitize-labs.py`) and synced to Satellites before node start.
-- **Runtime Hook (`overlays/eve-pnet-qemu-mac-hook`):** Installed at `/usr/local/sbin/eve-pnet-qemu-mac-hook` and symlinked from `/opt/qemu-<ver>/bin/qemu-system-{x86_64,i386}` (`apply-optimizations.sh` explicitly skips symlinks, and `/usr/bin/qemu-system-*` stays byte-identical to `pnet-qemu-wrapper` so `Azam-Patches/scripts/test-suite.py` stays green). Resolves `(pod, lab_uuid, node_id)` from `$(pwd)`, rewrites matching `netdev=net<idx>` `mac=` args while preserving `vhost=on`/`mq=on`/`virtio-net-pci`/`e1000`, sets `_EVE_PNET_MAC_DONE=1`, and `exec`s `/usr/bin/qemu-system-*` (`<0.5 ms`, `0 MB` RAM).
+- **Runtime Hook (`overlays/eve-pnet-qemu-mac-hook`):** Installed at `/usr/local/sbin/eve-pnet-qemu-mac-hook` and symlinked from `/opt/qemu-<ver>/bin/qemu-system-{x86_64,i386}` (`apply-optimizations.sh` explicitly skips symlinks, and `/usr/bin/qemu-system-*` stays byte-identical to `pnet-qemu-wrapper` so `Azam/Patches/scripts/test-suite.py` stays green). Resolves `(pod, lab_uuid, node_id)` from `$(pwd)`, rewrites matching `netdev=net<idx>` `mac=` args while preserving `vhost=on`/`mq=on`/`virtio-net-pci`/`e1000`, sets `_EVE_PNET_MAC_DONE=1`, and `exec`s `/usr/bin/qemu-system-*` (`<0.5 ms`, `0 MB` RAM).
 - **UI (`ui/lab-ext/firstmac.js`):** `Custom MAC (eth0 / ethN)` fields + OUI generator button in QEMU Add/Edit Node modal.
 
 ---
@@ -166,12 +162,12 @@ eve-pnet/
   - **Offline Interactive BPF Chip Builder** (Protocol / VLAN / IP / Port -> live syntax preview, zero external GPT dependency) + custom raw BPF input, color picker, timeout (ms), and animated colored edge pulses.
   - **"Open in Protocol Inspector" Link:** Jump directly from any active colored link into PNETLab's native `/pnq-prototrace.php` ladder view.
 
-#### `GAP-06`: Customizable `wg0`, `docker0`, and `nat0` Subnets (+ Collision Scanner)
+#### `GAP-06`: `nat0` Subnet Customization + Route Collision Scanner *(8.4.6 `docker_net`/`wg_net` Native Aware)*
 - **Go (`internal/netadmin` in `pnet-extctl`):**
-  - **Pre-Apply Route Collision Scanner:** Reads host `ip route`, `pnet0..9` bridges, Docker `"default-address-pools"` (`10.177.0.0/16` in `Azam-Patches/system/docker-daemon.json`), and Satellite IPs to block overlapping RFC1918 CIDRs before touching configs.
-  - Atomically JSON-merges `/etc/docker/daemon.json` (`bip` + `default-address-pools`, preserving `log-driver: local`, `storage-driver: overlay2`, `live-restore: true`), updates `nat0` (`10.0.137.254/24` default in `/etc/network/interfaces` + `/etc/udhcpd-pnet.conf` `start`/`end`/`opt router`/`opt dns`/`option subnet`), `iptables` `MASQUERADE` + `PNETLAB-FWD` rules, and `pnwg0` WireGuard subnet with **60s dead-man auto-revert**.
-  - **Boot & Docker Restart Persistence:** `eve-pnet-netapply.service` (`After=pnetlab-ovfstartup.service docker.service`) + `/etc/systemd/system/docker.service.d/90-eve-pnet-nat.conf` (`ExecStartPost=-/usr/local/sbin/pnet-extctl net reconcile`) re-assert custom `nat0` & `wg0` state cleanly after `pnet-bridges.sh`, `ovfstartup.sh`, and `/opt/ovf/pnet-fwd-reconcile.sh` without modifying upstream scripts.
-- **UI (`ui/main-ext/system-subnets.js`):** **Internal Subnets** card on `#/system`.
+  - **Pre-Apply Route Collision Scanner:** Reads host `ip route`, `pnet0..9` bridges, Docker `"default-address-pools"` (`10.177.0.0/16` in `Azam/Patches/system/docker-daemon.json`), and Satellite IPs to block overlapping RFC1918 CIDRs before touching configs.
+  - Supports `nat0` (`10.0.137.254/24` default in `/etc/network/interfaces` + `/etc/udhcpd-pnet.conf`) and optional subnet merge with **60s dead-man auto-revert**, while noting `8.4.6` natively manages `docker_net` and `wg_net` in System Settings.
+  - **Boot & Docker Restart Persistence:** `eve-pnet-netapply.service` (`After=pnetlab-ovfstartup.service docker.service`) + `/etc/systemd/system/docker.service.d/90-eve-pnet-nat.conf` (`ExecStartPost=-/usr/local/sbin/pnet-extctl net reconcile`) re-assert custom `nat0` state cleanly after `pnet-bridges.sh`, `ovfstartup.sh`, and `/opt/ovf/pnet-fwd-reconcile.sh`.
+- **UI (`ui/main-ext/system-subnets.js`):** **nat0 & Collision Scan** card on `#/system`.
 
 #### `GAP-08` & `GAP-09`: Docker `dind` Template, Commit `Save As`, `.tar.zst` Streaming & `dc` CLI
 - **Go (`internal/dockerext` + `cmd/dc`):**
@@ -185,15 +181,14 @@ eve-pnet/
 
 ### Phase 4 (P3) — IPv6 Management Networking & Final Verification
 
-#### `GAP-07`: IPv6 Management Interface (`pnet0`) (+ Live Banner & 1-Click TLS SAN)
-- **Go (`internal/netadmin`):** Dual-stack IPv6 (`disabled`|`slaac`|`dhcpv6`|`static`, `netip.ParsePrefix`) writer using **`/etc/network/interfaces.d/90-eve-pnet-ipv6`** (keeping `/etc/network/interfaces` containing strictly one IPv4 `iface pnet0` stanza so `pnetlab-netcfg.sh`'s `grep -cE '^iface[[:space:]]+pnet0[[:space:]]' == 1` guard never aborts) + `/etc/sysctl.d/98-eve-pnet-ipv6.conf` (`disable_ipv6=0` when enabled, never editing `zz-pnetlab-qemu.conf`) + `/etc/resolv.conf` with **60s systemd transient dead-man auto-revert** and `After=pnetlab-ovfstartup.service` persistence (preventing `ovfstartup.sh`'s boot-time `disable_ipv6=1` reset).
-- **UI (`ui/main-ext/network-ipv6.js`):** Collapsible **IPv6 Addressing** card on `#/network` with **live kernel global/link-local mismatch banner** (matching `liveNotice()`) and 1-click **"Add IPv6 to HTTPS Certificate SAN"** via `/status/api.php?action=tls_cert_set`.
+#### `GAP-07`: IPv6 Management Interface (`pnet0`) *(Native in `8.4.6` — Legacy UI Retired)*
+- **8.4.6 Parity Update:** PNETLab `8.4.6resolute1` implemented native `pnet0` IPv6 management in `network.js` and `ovfstartup.sh`. `ui/loader.js` skips mounting `ui/main-ext/network-ipv6.js` by default (`localStorage.eve_pnet_legacy_ipv6='1'` opt-in only).
 
 ---
 
 ## 4. Testing, 3-VM Cluster Verification & Visual Snapshot Plan
 
-Verification executes in **three mandatory stages**: (1) **Dry Tests** (offline unit tests + sandboxed filesystem dry-run), (2) **Real 3-VM Cluster Tests** (live deployment across **Master**, **Satellite-1**, and **Satellite-2** covering both new features and non-regression of existing PNETLab / `Azam-Patches` behavior), and (3) **Real Visual Snapshot Capture** to a new folder on the Windows Desktop for manual inspection.
+Verification executes in **three mandatory stages**: (1) **Dry Tests** (offline unit tests + sandboxed filesystem dry-run), (2) **Real 3-VM Cluster Tests** (live deployment across **Master**, **Satellite-1**, and **Satellite-2** covering both new features and non-regression of existing PNETLab / `Azam/Patches` behavior), and (3) **Real Visual Snapshot Capture** to a new folder on the Windows Desktop for manual inspection.
 
 ### 4.1 Stage 1 — Dry Tests (Offline Unit, Race-Free Go, Sanitizer & Mocked Rootfs Tests)
 Run completely offline before touching any live VM:
@@ -202,7 +197,7 @@ Run completely offline before touching any live VM:
 | :--- | :--- | :--- |
 | **D0 — Isolation & Go Build/Unit Suite** | `git status`, `build.sh`, `go test ./...` | Zero modified files outside `eve-pnet/`; reproducible `CGO_ENABLED=0 GOOS=linux GOARCH=amd64` static builds; unit tests cover HTML in-memory `/ext/loader.js` injection (header/CSP/idempotency preservation), WebSocket HTTP `101` raw splicer leak check, `configsets` lint/tag-filter/`_pre_apply`/path-traversal guards, `firstmac` unicast OUI + multi-NIC CLI rewrite, `bpfwatch` shell-injection blocklist (`;`, backticks, `$()`, `>256` chars, `>128` insns), `logicalmap` SVG `<script>`/`<foreignObject>`/`on*` XSS stripper, `netadmin` `daemon.json` deep merge + route collision math, and `dockerext` DinD schema validation |
 | **D1 — QEMU Hook & `pnet-qemu-wrapper` Chain** | `overlays/eve-pnet-qemu-mac-hook` | Mocked invocation inside sample `/opt/unetlab/tmp/<pod>/<uuid>/<nid>` CWD rewrites `mac=` for `net0` & `net1+`, sets `_EVE_PNET_MAC_DONE=1`, preserves `-device virtio-net-pci` / `vhost=on` / `mq=on`, and passes cleanly to a mock `pnet-qemu-wrapper` (`<0.5 ms`) |
-| **D2 — Sandboxed Applier Cycle (`--dry-run` / `--check` / `--rollback`)** | `apply-eve-pnet.py --root <sandbox>` | Run against a staged sandbox root containing `pnetlab-go` + `Azam-Patches` fixtures (`webd.conf`, `interfaces`, `udhcpd-pnet.conf`, `daemon.json`, `docker-template-manifest.sha256`, `/opt/qemu-9.2.4/bin/qemu-system-x86_64` symlink): confirm SHA-256 manifest verification, `/var/lib/eve-pnet/backups/` creation (zero `.orig` under `/opt/unetlab/`), zero edits to `index.html`/`lab-shell.*.js`/`pnetlab-webd`/`zz-pnetlab-qemu.conf`, mocked single-stanza `pnetlab-netcfg.sh` assertion pass, and **byte-for-byte restoration** after `--rollback` |
+| **D2 — Sandboxed Applier Cycle (`--dry-run` / `--check` / `--rollback`)** | `apply-eve-pnet.py --root <sandbox>` | Run against a staged sandbox root containing `pnetlab-go` + `Azam/Patches` fixtures (`webd.conf`, `interfaces`, `udhcpd-pnet.conf`, `daemon.json`, `role.conf`, `/opt/qemu-9.2.4/bin/qemu-system-x86_64` symlink): confirm SHA-256 manifest verification, `/var/lib/eve-pnet/backups/` creation, zero edits to `index.html`/`lab-shell.*.js`/`pnetlab-webd`, `role = satellite` auto-detection without `--satellite`, and **byte-for-byte restoration** after `--rollback` |
 
 ### 4.2 Stage 2 — Real 3-VM Cluster Tests (Master + Satellite-1 + Satellite-2)
 Executed live across the real **3-VM cluster** (**Master**, **Satellite-1**, **Satellite-2**), orchestrated by `sudo python3 eve-pnet/test-eve-pnet.py`:
@@ -211,20 +206,20 @@ Executed live across the real **3-VM cluster** (**Master**, **Satellite-1**, **S
 | Gate | Scope across Master, Sat-1, Sat-2 | Pass Criteria |
 | :--- | :--- | :--- |
 | **V0 — Baseline & Role Deployment** | Record pre-patch CPU/RAM/`pnetlab-host-tune plan` -> apply Master (`--apply`) & Satellites (`--satellite`) | Master runs `pnet-extd` on `:443/:80` (`127.0.0.1:8024` upstream); **Sat-1 & Sat-2 install only `pnet-extctl` + QEMU MAC symlinks** (`0` web daemons listening, `0 MB` idle RAM added on Satellites) |
-| **V1 — `Azam-Patches` & Core PNETLab Integrity** | `Azam-Patches/scripts/test-suite.py` + `--check` scripts + `pnetlab-netcfg` + native labs | **All `20/20` `Azam-Patches` tests pass on Master, Sat-1, and Sat-2**; `patch-{console-names,canvas-fitview,deco-styles,path-validator,export-limits}.py --check` exit `0`; `pnetlab-host-tune plan` reports zero outside drift; existing QEMU/IOL/Docker labs start, link, console, and wipe cleanly |
+| **V1 — `Azam/Patches` & Core PNETLab Integrity** | `Azam/Patches/scripts/test-suite.py` + `--check` scripts + `pnetlab-netcfg` + native labs | **All `36/36` `Azam/Patches` tests pass on Master, Sat-1, and Sat-2**; `patch-{console-names,canvas-fitview,deco-styles,path-validator,export-limits}.py --check` exit `0`; `pnetlab-host-tune plan` reports zero outside drift; existing QEMU/IOL/Docker labs start, link, console, and wipe cleanly |
 | **V2 — Ingress Failsafe, Quiesce & Post-Upgrade** | `--quiesce-ingress` -> `apply-fixes.sh --host-only` -> `--reconcile`, simulated crash, & reboot | Simulated `pnet-extd` kill triggers `OnFailure=eve-pnet-failsafe.service` restoring `pnetlab-webd` on `:443` in **`<1s`**; `eve-pnet-postupgrade.service` re-asserts `:443`, QEMU symlinks, and `docker_dind.yml` signature; reboot across all 3 VMs preserves `nat0`, `wg0`, `pnet0` IPv6, and `pnetlab-ovfstartup` harmony |
 | **V3 — Strict CPU & RAM Budget** | Idle + active lab stress across Master, Sat-1, Sat-2 | `pnet-extd` **`<12 MB` RSS**, **`0.0%` idle CPU**, `<0.2 ms` WS proxy latency; `GAP-05` active **`<0.1%` CPU / `<1 MB` RAM** (`0 MB` closed); `GAP-10`/`GAP-11` **`0 MB` server RAM** |
 
 #### B. End-to-End Verification of All 11 New Features + Extended Diagnostic Tests
 | Feature | Live 3-VM Cluster & Extended Verification Cases |
 | :--- | :--- |
-| **`GAP-01` (Multi-Config Sets)** | Create/rename/delete/diff sets; apply by `tags`; run **2-worker Live Push** simultaneously across nodes hosted on Master, Sat-1, and Sat-2 without VM reboot; verify `_pre_apply` rollback snapshot; export/import light `.zip` Config-Set Pack and verify normal `/api/export` remains unaffected; test script timeout override |
+| **`GAP-01` (Multi-Config Sets)** | Native `8.4.6` Multi-Config Sets (`RUNNING_FILE`) active by default; legacy `eve-pnet` sets tested only when opted in via `localStorage.eve_pnet_legacy_configsets='1'` |
 | **`GAP-02` (Forced Console Policy)** | Admin sets user/role/per-protocol (`telnet=html5`, `vnc=native`) policies; verify non-admin receives `403` on `set_html5` & `/console/` when locked `native`, `#pnq-html5-toggle` locks in UI, and native `telnet://ip:port#<name>` still preserves SecureCRT/PuTTY node names |
 | **`GAP-03` (Logical Topology Editor)** | Upload multi-tab sanitized SVG + PNG map (`Physical` + `L3`); attach node & `CUSTOM` links (`telnet://`, `https://`); confirm image loads strictly from same-origin `/api/ext/logicalmap/image` (no CSP errors); start/stop nodes across Master/Sat-1/Sat-2 and confirm **live green/grey/red status LEDs** update accurately; probe SVG upload with injected `<script>` and confirm server strips it |
 | **`GAP-04` (Custom MAC Pinning)** | Assign OUI-generated `eth0` + `eth1` MACs to QEMU nodes scheduled explicitly on **Master**, **Satellite-1**, and **Satellite-2**; verify inside live guest OS (`ip link` / CLI) that exact pinned MACs match `eth0`/`eth1` while `vhost=on` stays active; verify `pnet-sanitize-labs.py` run does not erase stored MACs |
 | **`GAP-05` (Kernel cBPF Filters)** | Build BPF expression via offline UI chip builder (`icmp` / `tcp port 179`), activate on Master & Satellite node links, generate packet flow and verify live animated colored counters, click **"Open in Protocol Inspector"** -> `/pnq-prototrace.php`, close drawer and verify socket terminates cleanly (`0` leftover FDs); probe invalid/shell BPF (`; id`) -> rejected `400/403` |
-| **`GAP-06` (`wg0`, `docker0`, `nat0` Subnets)** | Probe collision scanner with overlapping `10.177.0.0/16` / `pnet0` / Satellite IP -> blocked before applying; apply valid non-overlapping `nat0` (`udhcpd-pnet.conf` + DHCP lease to test node), `docker0`, and `pnwg0`; run `systemctl restart docker` (triggering `pnet-fwd-reconcile.sh`) and confirm NAT/forwarding still works; test **60s dead-man auto-revert** when confirmation is withheld |
-| **`GAP-07` (IPv6 Management `pnet0`)** | Configure `static` (and test `slaac` toggle) IPv6 on `pnet0`; verify `pnetlab-netcfg status` and IPv4 changes still pass (`1` `pnet0` stanza in `/etc/network/interfaces`); verify live mismatch/verified banner, 1-click **Add IPv6 to HTTPS TLS SAN**, live `https://[<ipv6>]/` login, reboot persistence after `ovfstartup.sh`, and **60s auto-revert** test |
+| **`GAP-06` (`nat0` & Collision Scanner)** | Probe collision scanner with overlapping `10.177.0.0/16` / `pnet0` / Satellite IP -> blocked before applying; apply valid non-overlapping `nat0` (`udhcpd-pnet.conf` + DHCP lease to test node); verify `docker_net`/`wg_net` native UI settings in `8.4.6`; test **60s dead-man auto-revert** when confirmation is withheld |
+| **`GAP-07` (IPv6 Management `pnet0`)** | Native `8.4.6` IPv6 `pnet0` configuration active in System Network UI; verify `ovfstartup.sh` persistence across reboot |
 | **`GAP-08` (`docker_dind` Template)** | Verify `pnetlab-template-sign` validation passes `pnetlab-execd`; boot `docker_dind` lab node; confirm internal `docker ps` works inside node with enforced `--memory`/`--pids-limit` caps and **zero access to host `/var/run/docker.sock`** |
 | **`GAP-09` (Docker Commit, `.tar.zst` & `dc` CLI)** | Modify running container -> **Commit (`Save As New Image`)** -> export streaming `.tar.zst` -> delete/re-import -> **Sync from Master to Sat-1 & Sat-2** -> boot committed image on **Satellite-2**; verify `pnet-netdevops` proxy markers survive commit; verify `dc` Go CLI parity |
 | **`GAP-10` (Split Console Workspace)** | Select 3–4 running nodes on canvas (across Master + Satellites) -> right-click **"Open in Split View"** (`1x2`, `2x2`); dock `pnet-capture-web` iframe next to Telnet consoles (`R1 | R2 | Capture`); drag live tab between panes and verify **zero WebSocket disconnect/drop** (`uptime`/prompt intact) |
@@ -247,4 +242,4 @@ Only after all Stage 2 checks pass across Master, Satellite-1, and Satellite-2 w
   9. `09-GAP09-Docker-Commit-Zstd-And-SatelliteSync.png` — Docker `Commit / Save As`, `.tar.zst` export/import, `dc` CLI, and Satellite-2 synced container running.
   10. `10-GAP10-Split-Console-2x2-And-Docked-Capture.png` — Canvas multi-select context menu + `2x2` split HTML5 workspace with `R1 | R2 | Capture` docked side-by-side.
   11. `11-GAP11-Smart-Console-Filters-SplitDiff-And-VNCPaste.png` — Per-pane filter presets, side-by-side split output diff, custom highlight triggers, and VNC keystroke paste/scaling bar.
-  12. `12-Cluster-Health-3VM-Resources-And-TestSuite.png` — Terminal/telemetry view of Master + Sat-1 + Sat-2 RSS/CPU (`pnet-extd <12 MB`, `0.0%` idle) + `20/20` `Azam-Patches` + `test-eve-pnet.py` pass output.
+  12. `12-Cluster-Health-3VM-Resources-And-TestSuite.png` — Terminal/telemetry view of Master + Sat-1 + Sat-2 RSS/CPU (`pnet-extd <12 MB`, `0.0%` idle) + `36/36` `Azam/Patches` + `test-eve-pnet.py` pass output.

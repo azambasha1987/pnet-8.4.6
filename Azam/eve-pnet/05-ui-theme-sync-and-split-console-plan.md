@@ -5,7 +5,7 @@
 2. **Resizable IDE-Style Split Console Panes** (draggable horizontal/vertical resize gutters with `62% | 38%` live ratio HUD, OS color-coded tab chips, active pane focus border, per-pane **`⤢` Maximize/Restore**, and non-overlapping slide-in **Smart Filter** side dock).
 
 **Reference Mockup:** [ui_theme_sync_and_split_console_mockup_1798083277549.jpg](file:///C:/Users/azamb/.gemini/antigravity/brain/12d7a223-c806-439d-b329-5873148cfa03/ui_theme_sync_and_split_console_mockup_1798083277549.jpg)  
-**Architecture:** **100% Pure Vanilla ES2022 JS + CSS** inside `eve-pnet/ui/` (**`0` new Go endpoints, `0 MB` permanent server RAM, `0.0%` server CPU**), zero disk edits to `Azam-Patches/`, `lab-shell.*.js`, or `index.html`.
+**Architecture:** **100% Pure Vanilla ES2022 JS + CSS** inside `Azam/eve-pnet/ui/` (**`0` new Go endpoints, `0 MB` permanent server RAM, `0.0%` server CPU**), zero disk edits to `Azam/Patches/`, `lab-shell.*.js`, or `index.html`.
 
 ---
 

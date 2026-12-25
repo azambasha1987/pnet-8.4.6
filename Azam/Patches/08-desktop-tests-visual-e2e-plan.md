@@ -1,6 +1,6 @@
 # PNetLab Go — Full Visual + Functional Test Suite Plan (`Desktop\Tests\`)
 
-> **Goal:** Prove with **real live browser screenshots (Chrome + Mozilla Firefox)** and zero-error runtime assertions that **every single existing option and V2 enhancement** across `eve-pnet` (`v1.2.8`) and `Azam-Patches` (V2) works cleanly on live `R9-Master` (`192.168.1.23`) and `R7-SAT` (`192.168.1.18`). Any visual or functional defect discovered while inspecting the screenshots is fixed immediately in source, redeployed, and re-captured before closing.
+> **Goal:** Prove with **real live browser screenshots (Chrome + Mozilla Firefox)** and zero-error runtime assertions that **every single existing option and V2 enhancement** across `Azam/eve-pnet` (`v1.3.0-8.4.6`) and `Azam/Patches` (`8.4.6` V2) works cleanly on live `R9-Master` (`192.168.1.23`) and `R7-SAT` (`192.168.1.18`). Any visual or functional defect discovered while inspecting the screenshots is fixed immediately in source, redeployed, and re-captured before closing.
 
 ---
 
@@ -122,6 +122,6 @@ To ensure **real router data** (not mocks) across all 15 folders without touchin
    - Hook `window.addEventListener('error')`, `unhandledrejection`, `console.error`, and API `status >= 400` in **both Chrome CDP and Firefox Marionette**; fail any test that produces unexpected JS exceptions or broken asset requests (`404`/`500`).
 4. **Visual Self-Inspection & Fix-Retest Loop:**
    - After capturing all folders, inspect key representative and edge-case PNGs directly (`read_file`) to catch any subtle visual misalignment, text clipping, badge overlap, or Firefox CSS rendering discrepancy.
-   - If **any** issue appears, fix it immediately in `Azam-Patches/` or `eve-pnet/`, run offline + `--check`, redeploy to `R9-Master` + `R7-SAT`, and **re-run the affected feature suite + re-capture clean Chrome & Firefox screenshots**.
+   - If **any** issue appears, fix it immediately in `Azam/Patches/` or `Azam/eve-pnet/`, run offline + `--check`, redeploy to `R9-Master` + `R7-SAT`, and **re-run the affected feature suite + re-capture clean Chrome & Firefox screenshots**.
 5. **Strict Environment Cleanup:**
    - Restore original appliance theme profile (`macos-26-dark`), clear temporary `localStorage` overrides (`ep_theme_mode`, `ep_console_split_mode`, `_FULL_SUITE_E2E_VISUAL`), stop & delete `/_FULL_SUITE_E2E_VISUAL.unl`, and leave `1-Scenario-1.unl` and cluster VMs spotless.

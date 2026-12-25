@@ -1,6 +1,6 @@
-# Protocol Inspector Deep Audit & Enhancement Implementation Plan (`Azam-Patches/`)
+# Protocol Inspector Deep Audit & Enhancement Implementation Plan (`Azam/Patches/`)
 
-**Scope:** Universal bug fixes and enhancements for PNetLab Go's built-in **Protocol Inspector** (`/pnq-prototrace.php`, `pnetlab-prototracer.py`, `pnet_protodecode.py`, `chunk.*.js` island module, `pnetlab-protocol-inspector.css`) packaged cleanly inside `Azam-Patches/` for **any PNetLab VM, any user layout, standalone or clustered, current and future `.deb` releases**.  
+**Scope:** Universal bug fixes and enhancements for PNetLab Go's built-in **Protocol Inspector** (`/pnq-prototrace.php`, `pnetlab-prototracer.py`, `pnet_protodecode.py`, `chunk.*.js` island module, `pnetlab-protocol-inspector.css`) packaged cleanly inside `Azam/Patches/` for **any PNetLab VM, any user layout, standalone or clustered, current and future `.deb` releases**.  
 **Design Rule:** Zero user-specific options, zero hardcoded VM IPs/hostnames, zero hardcoded single-build chunk hashes (uses regex AST/CSS matchers + stable `.pi-modal` DOM APIs).  
 **Coexistence Guarantee:** Compatible with `pnetlab-go`, `pnet-azam-selfheal`, Network Watcher (`ca529c6`), and `eve-pnet`.
 
@@ -25,15 +25,15 @@
 
 ---
 
-## 2. Implementation Plan Inside `Azam-Patches/`
+## 2. Implementation Plan Inside `Azam/Patches/`
 
 ### 2.1 Files Added / Updated
 | File | Role |
 | :--- | :--- |
-| `Azam-Patches/scripts/patch-protocol-inspector.py` | Idempotent `--apply` / `--dry-run` / `--check` / `--rollback` / `--root <dir>` patcher updating: (1) `lab-shell.*.js` (`Wy()` passes `data-netid` onto `.action-protoinspect`), (2) `themes/*/islands/js/chunk.*.js` (resolves `data-netid` exact `network_id` first before falling back to `a_b`, plus fresh `?list=1` cache re-query), (3) `themes/*/css/pnetlab-protocol-inspector.css` (responsive `.pi-bar` wrapping/ellipsis, min/flex shrinking so `Close ×` is never clipped), (4) `themes/*/index.html` + `overlays/pnetlab-protocol-inspector-enhancements.js` (UI enhancements + `pagehide` cleanup), and (5) `pnetlab-prototracer.py` & `pnet_protodecode.py` (`PACKET_AUXDATA` VLAN, QinQ `0x88A8`, IPv6 BGP + OSPFv3 support). |
-| `Azam-Patches/overlays/pnetlab-protocol-inspector-enhancements.js` | Companion Vanilla JS module enhancing `.pi-modal` (no minified variable assumptions; future `.deb` safe). |
-| `Azam-Patches/overlays/pnetlab-network-watcher-enhancements.js` | Updates `Inspect` row button to launch `.action-protoinspect` with `data-src`, `data-dst`, `data-netid`, and auto-matched protocol right on the canvas. |
-| `Azam-Patches/apply-fixes.py` & `Azam-Patches/scripts/test-suite.py` | Registers `patch-protocol-inspector.py` in `HOST_PATCH_SCRIPTS` and adds **Optimization 32: Universal Protocol Inspector Fixes, IPv6/VLAN Decoding & Ladder Enhancements**. |
+| `Azam/Patches/scripts/patch-protocol-inspector.py` | Idempotent `--apply` / `--dry-run` / `--check` / `--rollback` / `--root <dir>` patcher updating: (1) `lab-shell.*.js` (`Wy()` passes `data-netid` onto `.action-protoinspect`), (2) `themes/*/islands/js/chunk.*.js` (resolves `data-netid` exact `network_id` first before falling back to `a_b`, plus fresh `?list=1` cache re-query), (3) `themes/*/css/pnetlab-protocol-inspector.css` (responsive `.pi-bar` wrapping/ellipsis, min/flex shrinking so `Close ×` is never clipped), (4) `themes/*/index.html` + `overlays/pnetlab-protocol-inspector-enhancements.js` (UI enhancements + `pagehide` cleanup), and (5) `pnetlab-prototracer.py` & `pnet_protodecode.py` (`PACKET_AUXDATA` VLAN, QinQ `0x88A8`, IPv6 BGP + OSPFv3 support). |
+| `Azam/Patches/overlays/pnetlab-protocol-inspector-enhancements.js` | Companion Vanilla JS module enhancing `.pi-modal` (no minified variable assumptions; future `.deb` safe). |
+| `Azam/Patches/overlays/pnetlab-network-watcher-enhancements.js` | Updates `Inspect` row button to launch `.action-protoinspect` with `data-src`, `data-dst`, `data-netid`, and auto-matched protocol right on the canvas. |
+| `Azam/Patches/apply-fixes.py` & `Azam/Patches/scripts/test-suite.py` | Registers `patch-protocol-inspector.py` in `HOST_PATCH_SCRIPTS` and adds **Optimization 32: Universal Protocol Inspector Fixes, IPv6/VLAN Decoding & Ladder Enhancements**. |
 
 ---
 

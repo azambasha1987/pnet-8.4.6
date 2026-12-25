@@ -1,7 +1,7 @@
 # EVE-PNET Deep Code Audit & Enhancement Implementation Plan
 
-**Scope:** Line-by-line audit of the Pure-Go `eve-pnet` bundle (`go/`, `ui/`, `overlays/`, `services/`, `system/`, `apply-eve-pnet.py`, `test-eve-pnet.py`) against PNETLab Go 8.4.1resolute1 + `Azam-Patches` on Master (`192.168.1.23`) and Satellites (`192.168.1.18`, `192.168.1.8`).  
-**Constraint Alignment:** Keep `0` edits outside `eve-pnet/`, maintain `pnet-extd` `GOMEMLIMIT=16MiB` (`<12 MiB` idle RSS, `0.0%` idle CPU), preserve `20/20` `Azam-Patches`, and keep `GET /api/health` at `overall: "ok"`.
+**Scope:** Line-by-line audit of the Pure-Go `Azam/eve-pnet` bundle (`go/`, `ui/`, `overlays/`, `services/`, `system/`, `apply-eve-pnet.py`, `test-eve-pnet.py`) against PNETLab Go `8.4.6resolute1` + `Azam/Patches` on Master (`192.168.1.23`) and Satellites (`192.168.1.18`, `192.168.1.8`).  
+**Constraint Alignment:** Keep `0` edits outside `Azam/eve-pnet/`, maintain `pnet-extd` `GOMEMLIMIT=16MiB` (`<12 MiB` idle RSS, `0.0%` idle CPU), preserve `36/36` `Azam/Patches`, and keep `GET /api/health` at `overall: "ok"`.
 
 ---
 
@@ -73,6 +73,6 @@ All enhancements run client-side on demand or event-driven inside existing `pnet
    - Verify lab close -> reopen preserves `GAP-04` pinned MACs automatically across Master and Satellites without re-saving.
    - Verify `dc commit ... dind` template boots live in PNETLab without `--security-opt` errors.
    - Verify `ipv6-tls-san` hot-reloads certificate while keeping an open WebSocket console session uninterrupted.
-   - Verify live `Broadcast Input` delivers commands into active `vpcs`/QEMU terminals, `.ctab` drag-and-drop moves panes cleanly, `GAP-06` 60s auto-revert leaves zero stale `iptables` rules, `GET /api/health` stays `overall: "ok"`, `Azam-Patches` stays `20/20`, and `pnet-extd` stays `<12 MiB` RSS / `0.0%` idle CPU.
+   - Verify live `Broadcast Input` delivers commands into active `vpcs`/QEMU terminals, `.ctab` drag-and-drop moves panes cleanly, `GAP-06` 60s auto-revert leaves zero stale `iptables` rules, `GET /api/health` stays `overall: "ok"`,     - Verify live `Broadcast Input` delivers commands into active `vpcs`/QEMU terminals, `.ctab` drag-and-drop moves panes cleanly, `GAP-06` 60s auto-revert leaves zero stale `iptables` rules, `GET /api/health` stays `overall: "ok"`, `Azam/Patches` stays `36/36`, and `pnet-extd` stays `<12 MiB` RSS / `0.0%` idle CPU.
 3. **Package & Commit:**
    - Rebuild `bin/*`, regenerate `eve-pnet-manifest.json`, produce `dist/eve-pnet-v1.1.0.tar.gz` + `.sha256`, and commit cleanly inside `eve-pnet/`.

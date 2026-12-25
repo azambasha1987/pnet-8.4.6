@@ -1,23 +1,23 @@
 # PNetLab Go — Post-HUD/NW/PI Deep Re-Audit & Universal Master Implementation Plan
 
-> **Audit Scope & Design Principles:** 100% universal across any PNetLab Go VM (`8.4.1+` and future `.deb` upgrades), any lab/vendor mix, every theme profile (`Dark`, `Light`, `Solarized Light`, `Nord`/`ocean-teal`, `Catppuccin`/`mint-teal`, `macOS Dark`, `High Contrast`, `High Contrast Light`), standalone or multi-host clusters, and both **Chrome** and **Mozilla Firefox**. (`R9-Master` `192.168.1.23` and `R7-SAT` `192.168.1.18` are strictly test VMs — zero VM-specific hacks or hardcoded bundle hashes.) Zero extra polling daemons; zero runtime CPU/RAM cost when modals/panels are closed.
+> **Audit Scope & Design Principles:** 100% universal across any PNetLab Go VM (`8.4.6+` and future `.deb` upgrades), any lab/vendor mix, every theme profile (`Dark`, `Light`, `Solarized Light`, `Nord`/`ocean-teal`, `Catppuccin`/`mint-teal`, `macOS Dark`, `High Contrast`, `High Contrast Light`), standalone or multi-host clusters, and both **Chrome** and **Mozilla Firefox**. (`R9-Master` `192.168.1.23` and `R7-SAT` `192.168.1.18` are strictly test VMs — zero VM-specific hacks or hardcoded bundle hashes.) Zero extra polling daemons; zero runtime CPU/RAM cost when modals/panels are closed.
 
 ---
 
 ## 1. Chronological Inventory of Features Implemented After Link Hover HUD, Network Watcher & Protocol Inspector
 
 1. **`eve-pnet` `v1.2.1` – `v1.2.7`** (`83a1c54`, `a945e3e`, `28634a2`, `52ba0ec`, `20f9132`):
-   - **Theme Sync & UI Overlays:** `eve-pnet/ui/loader.js`, `eve-pnet/ui/ext.css`, `eve-pnet/ui/lab-ext/{configsets,bpf-builder,firstmac,logicalmap}.js`, `eve-pnet/ui/main-ext/{devices-docker-ext,network-ipv6,system-subnets,users-console-policy}.js`
-   - **IDE-Style Resizable Split Console & Smart Consoles:** `eve-pnet/ui/console-ext/{split-workspace,smart-console}.js`
-   - **Go Daemon / CLI / Installer:** `eve-pnet/go/cmd/pnet-extd/main.go`, `eve-pnet/go/cmd/pnet-extctl/main.go`, `eve-pnet/go/internal/{configsets,firstmac,logicalmap,bpfwatch,dockerext,netadmin,proxy,auth,common}/`, `eve-pnet/apply-eve-pnet.py`
+   - **Theme Sync & UI Overlays:** `Azam/eve-pnet/ui/loader.js`, `Azam/eve-pnet/ui/ext.css`, `Azam/eve-pnet/ui/lab-ext/{bpf-builder,firstmac,logicalmap}.js` (`configsets.js` retired onto `8.4.6` native Config Sets unless opted in), `Azam/eve-pnet/ui/main-ext/{devices-docker-ext,system-subnets,users-console-policy}.js` (`network-ipv6.js` retired onto `8.4.6` native IPv6 unless opted in)
+   - **IDE-Style Resizable Split Console & Smart Consoles:** `Azam/eve-pnet/ui/console-ext/{split-workspace,smart-console}.js`
+   - **Go Daemon / CLI / Installer:** `Azam/eve-pnet/go/cmd/pnet-extd/main.go`, `Azam/eve-pnet/go/cmd/pnet-extctl/main.go`, `Azam/eve-pnet/go/internal/{configsets,firstmac,logicalmap,bpfwatch,dockerext,netadmin,proxy,auth,common}/`, `Azam/eve-pnet/apply-eve-pnet.py`
 2. **Topology Overlays (`03`)** (`0a43aef`, `a389cdb`):
-   - `Azam-Patches/scripts/patch-topology-overlays.py`, `Azam-Patches/overlays/pnetlab-topology-overlays-enhancements.js`, `/opt/unetlab/scripts/pnet_routeoverlay.py`, `/opt/unetlab/scripts/pnet_topomap.py`, `lab-shell.*.js`, `pnetlab-topology-overlay.css`
+   - `Azam/Patches/scripts/patch-topology-overlays.py`, `Azam/Patches/overlays/pnetlab-topology-overlays-enhancements.js`, `/opt/unetlab/scripts/pnet_routeoverlay.py`, `/opt/unetlab/scripts/pnet_topomap.py`, `lab-shell.*.js`, `pnetlab-topology-overlay.css`
 3. **BGP Best-Path Finder / Waterfall (`04`)** (`03e9958`):
-   - `Azam-Patches/scripts/patch-bgp-waterfall.py`, `Azam-Patches/overlays/pnetlab-bgp-waterfall-enhancements.js`, `/opt/unetlab/scripts/pnet_bgpparse.py`, `pnetlab-bgp-waterfall.css`
+   - `Azam/Patches/scripts/patch-bgp-waterfall.py`, `Azam/Patches/overlays/pnetlab-bgp-waterfall-enhancements.js`, `/opt/unetlab/scripts/pnet_bgpparse.py`, `pnetlab-bgp-waterfall.css`
 4. **Rack View (`05`)** (`9796788`):
-   - `Azam-Patches/scripts/patch-rack-view.py`, `Azam-Patches/overlays/pnetlab-rack-view-enhancements.js`, `/opt/unetlab/scripts/pnet_racklayout.py`, Rack View island chunk (`chunk.*.js` containing `pnq-rack-panel`), `pnetlab-topology-overlay.css`
+   - `Azam/Patches/scripts/patch-rack-view.py`, `Azam/Patches/overlays/pnetlab-rack-view-enhancements.js`, `/opt/unetlab/scripts/pnet_racklayout.py`, Rack View island chunk (`chunk.*.js` containing `pnq-rack-panel`), `pnetlab-topology-overlay.css`
 5. **Remaining Native Panels, Dual-Stack/Jumbo Validation & Web Captures (`06`)** (`ecf80f3`):
-   - `Azam-Patches/scripts/patch-native-panels.py`, `Azam-Patches/overlays/pnetlab-native-panels.css`, `Azam-Patches/overlays/pnetlab-native-panels-enhancements.js`, `/opt/unetlab/scripts/pnet_validation_transport.py`, `/opt/unetlab/html/console/{captures-init.js,captures.html}`
+   - `Azam/Patches/scripts/patch-native-panels.py`, `Azam/Patches/overlays/pnetlab-native-panels.css`, `Azam/Patches/overlays/pnetlab-native-panels-enhancements.js`, `/opt/unetlab/scripts/pnet_validation_transport.py`, `/opt/unetlab/html/console/{captures-init.js,captures.html}`
 
 ---
 
@@ -103,33 +103,33 @@
 
 ---
 
-## 3. Universal Implementation Plan (`Azam-Patches/` + `eve-pnet/`)
+## 3. Universal Implementation Plan (`Azam/Patches/` + `Azam/eve-pnet/`)
 
-### 3.1 `Azam-Patches/` Upgrades
-1. **`Azam-Patches/overlays/pnetlab-rack-view-enhancements.js` + `Azam-Patches/scripts/patch-rack-view.py`:**
+### 3.1 `Azam/Patches/` Upgrades
+1. **`Azam/Patches/overlays/pnetlab-rack-view-enhancements.js` + `Azam/Patches/scripts/patch-rack-view.py`:**
    - Expose `window.__pnqRkEnhancer` alongside `window.__pnqRackEnhancer` for consistent diagnostics.
    - Fix `Bt(t)` in Rack View island chunk to inherit active Light/Dark/Solarized background instead of `#0f1115`, add `<title>` tooltips (`SrcPort ↔ DstPort (scope)`) on every `path.rv-cable`, embed theme-aware `<rect>` backdrop in `Download SVG`, fix Light + Solarized Light free-port/rail/delete CSS colors, add **`Reset`** (`Unassign All`) & **`Export JSON`**, and fix `Auto-Group by Role` DOM fallback.
    - Update `/opt/unetlab/scripts/pnet_racklayout.py`: dedicated management bay ordering for `mgmt*`/`fxp*`/`em*`/`Management*` + extend `classify()` for `ftd7`, `fmc7`, `pfsense`, `opnsense`, `c9800cl`/`wlc`, `catvedge`/`vmanage`/`vsmart`/`vbond`, `catc8k`, `ise`, `bigip`, `win*`, plus unit tests in `_selftest()`.
-2. **`Azam-Patches/overlays/pnetlab-topology-overlays-enhancements.js` + `Azam-Patches/scripts/patch-topology-overlays.py`:**
+2. **`Azam/Patches/overlays/pnetlab-topology-overlays-enhancements.js` + `Azam/Patches/scripts/patch-topology-overlays.py`:**
    - Purge stopped nodes in `ensureRootRefresh()`, reset `latestResult` cleanly on `Clear` / `< back`, auto-refresh open `Paths / Costs` drawer, add `Escape`-to-close & `⤢` Maximize/Restore, and replace hardcoded `#ffffff` Light rules with `var(--pnq-panel-bg)` + Solarized Light tokens.
-3. **`Azam-Patches/overlays/pnetlab-bgp-waterfall-enhancements.js` + `Azam-Patches/scripts/patch-bgp-waterfall.py`:**
+3. **`Azam/Patches/overlays/pnetlab-bgp-waterfall-enhancements.js` + `Azam/Patches/scripts/patch-bgp-waterfall.py`:**
    - Dynamically update or remove `.bw-enh-precheck` on every prefix/router switch, add DOM extraction fallback if early fetch completed before wrapper hook, align Light/Solarized CSS variables, and harden viewport drag bounds + `Esc` behavior.
-4. **`Azam-Patches/overlays/pnetlab-native-panels.{css,js}` + `Azam-Patches/scripts/patch-native-panels.py`:**
+4. **`Azam/Patches/overlays/pnetlab-native-panels.{css,js}` + `Azam/Patches/scripts/patch-native-panels.py`:**
    - Move RoCE search & `Copy Inventory` into persistent sibling `.pnq-roce-toolbar` + add `Copy Evidence` in Run Pair results; fix `#pnq-nh-panel` close selector to `.pnq-nh-iconbtn[aria-label="Close"]`; clear NetEm warning on `.clear` click; compute numeric `Avg` in `.pnq-ns-panel`; add cancelable container-boot retry on `captures-init.js` `Download PCAP`; skip legacy `adminLTE` skin cleanly when patching themes.
-5. **Update `Azam-Patches/scripts/test-suite.py`:** Extend Tests 33–36 assertions to verify every V2 fix above (`cablesWithTitle`, new `classify()` appliances, mgmt slot separation, RoCE sibling toolbar, NH close selector, etc.).
+5. **Update `Azam/Patches/scripts/test-suite.py`:** Extend Tests 33–36 assertions to verify every V2 fix above (`cablesWithTitle`, new `classify()` appliances, mgmt slot separation, RoCE sibling toolbar, NH close selector, etc.).
 
-### 3.2 `eve-pnet/` Upgrades (`v1.2.8`)
-1. **`eve-pnet/ui/loader.js` & `eve-pnet/ui/ext.css`:**
-   - Watch `data-theme-profile` alongside `class` & `data-theme`, expose `data-ep-profile` + `window.__evePnetLoader`, and define clean CSS custom properties for `solarized-light`, `ocean-teal`, `mint-teal`, `high-contrast`, and `high-contrast-light`.
-2. **`eve-pnet/ui/lab-ext/{logicalmap,bpf-builder,configsets,firstmac}.js`:**
+### 3.2 `Azam/eve-pnet/` Upgrades (`v1.3.0-8.4.6`)
+1. **`Azam/eve-pnet/ui/loader.js` & `Azam/eve-pnet/ui/ext.css`:**
+   - Watch `data-theme-profile` alongside `class` & `data-theme`, expose `data-ep-profile` + `window.__evePnetLoader`, define clean CSS custom properties for `solarized-light`, `ocean-teal`, `mint-teal`, `high-contrast`, and `high-contrast-light`, and retire default `GAP-07` (`network-ipv6.js`) mount in favor of `8.4.6` native `pnet0` IPv6 (`eve_pnet_legacy_ipv6='1'` opt-in).
+2. **`Azam/eve-pnet/ui/lab-ext/{logicalmap,bpf-builder,lab-ext,firstmac}.js`:**
    - Fix `logicalmap.js` `?node=` single-tab query + `^https?://` client guard.
    - Fix `bpf-builder.js` `ifObj.id` TAP resolution & replace dead `_blank` `/pnq-prototrace.php` link with safe JSON trace trigger / Protocol Inspector guide.
-   - Add `try/catch` error UI + `Enter`/`Esc` in `configsets.js` `promptInline`.
+   - Retire default `GAP-01` (`configsets.js`) pill onto `8.4.6` native Config Sets (`eve_pnet_legacy_configsets='1'` opt-in).
    - Add `try/catch` + `"Clear Node"` button in `firstmac.js`.
-3. **`eve-pnet/ui/console-ext/{split-workspace,smart-console}.js`:**
+3. **`Azam/eve-pnet/ui/console-ext/{split-workspace,smart-console}.js`:**
    - Persist split layout mode cleanly; upgrade Diff drawer with Left/Right pane `<select>`, `Refresh`, `Changes Only`, `Copy Diff`, and empty-state copy; upgrade Custom Triggers with per-rule `Delete ×`, regex syntax validation, and error feedback; harden Broadcast multi-browser dispatch.
-4. **`eve-pnet/ui/main-ext/` & `eve-pnet/go/internal/configsets/configsets.go`:**
-   - Ensure consistent main admin pill rendering across routes; parse JSON `"ok"` boolean in `PushLiveTelnet`, rebuild Linux AMD64 `pnet-extd` / `pnet-extctl` binaries cleanly via `build.sh` / `go test ./...`.
+4. **`Azam/eve-pnet/ui/main-ext/` & `Azam/eve-pnet/apply-eve-pnet.py`:**
+   - Scope `system-subnets.js` (`GAP-06`) to `nat0` customization + collision scan alongside `8.4.6` native `docker_net`/`wg_net`, and auto-detect `role = satellite` from `/etc/pnetlab/role.conf`.
 
 ---
 
@@ -137,9 +137,9 @@
 
 1. **Offline & Unit Verification:**
    - `go test ./...` inside `eve-pnet/go` + cross-compile `bin/pnet-extd` & `bin/pnet-extctl`.
-   - Run sandboxed `--dry-run`, `--apply`, `--check`, and `--rollback` checks on all `Azam-Patches` (`patch-topology-overlays.py`, `patch-bgp-waterfall.py`, `patch-rack-view.py`, `patch-native-panels.py`) and `eve-pnet/test-eve-pnet.py --dry`.
+   - Run sandboxed `--dry-run`, `--apply`, `--check`, and `--rollback` checks on all `Azam/Patches` (`patch-topology-overlays.py`, `patch-bgp-waterfall.py`, `patch-rack-view.py`, `patch-native-panels.py`) and `Azam/eve-pnet/test-eve-pnet.py --dry`.
    - Run Python parser self-tests (`pnet_racklayout.py`, `pnet_bgpparse.py`, `pnet_routeoverlay.py`, `pnet_validation_transport.py`).
    - Run headless **Chrome CDP + Firefox Marionette** offline fixture suite covering Solarized Light, Light, Dark, Split Console Diff/Triggers/Broadcast, Rack SVG tooltips/Light export, Overlays Esc/Refresh, BGP Precheck updates, and RoCE 15s refresh persistence.
 2. **Cluster Deploy & Live Chrome + Firefox E2E (`R9-Master` + `R7-SAT`):**
-   - Deploy `eve-pnet` + `Azam-Patches` cleanly to `R9-Master` (`192.168.1.23`) and `R7-SAT` (`192.168.1.18`), run `test-suite.py` (`36/36 PASS`) and all `--check` flags (`rc=0` zero drift).
+   - Deploy `Azam/eve-pnet` + `Azam/Patches` cleanly to `R9-Master` (`192.168.1.23`) and `R7-SAT` (`192.168.1.18`), run `test-suite.py` (`36/36 PASS`) and all `--check` flags (`rc=0` zero drift).
    - Run live **Chrome CDP + Mozilla Firefox Marionette** E2E on `https://192.168.1.23` against a temporary test lab (cleanly deleted afterward) + `1-Scenario-1.unl`, verifying zero console errors, Solarized Light toolbar/modal colors, `?node=` console open, Split Console Diff, Rack View SVG `<title>` tooltips, Overlays `Esc` close, NH `Esc` close, RoCE persistence >15s, and NetEm preset/clear behavior.

@@ -1,7 +1,7 @@
-# Network Watcher Deep Audit & Enhancement Implementation Plan (`Azam-Patches/`)
+# Network Watcher Deep Audit & Enhancement Implementation Plan (`Azam/Patches/`)
 
-**Scope:** Universal bug fixes and enhancements for PNetLab Go's built-in **Network Watcher** (`/pnq-linkwatch.php`, `pnetlab-linkwatchd.py`, `lab-shell.*.js`, `pnetlab-network-watcher.css`) packaged cleanly inside `Azam-Patches/` for **any PNetLab VM, any user layout, standalone or clustered, current and future `.deb` releases**.  
-**Design Rule:** Zero user-specific options, zero hardcoded VM IPs/hostnames, zero hardcoded single-build filename hashes (uses wildcard globs + regex AST/CSS matchers like existing `Azam-Patches` scripts).  
+**Scope:** Universal bug fixes and enhancements for PNetLab Go's built-in **Network Watcher** (`/pnq-linkwatch.php`, `pnetlab-linkwatchd.py`, `lab-shell.*.js`, `pnetlab-network-watcher.css`) packaged cleanly inside `Azam/Patches/` for **any PNetLab VM, any user layout, standalone or clustered, current and future `.deb` releases**.  
+**Design Rule:** Zero user-specific options, zero hardcoded VM IPs/hostnames, zero hardcoded single-build filename hashes (uses wildcard globs + regex AST/CSS matchers like existing `Azam/Patches` scripts).  
 **Coexistence Guarantee:** Compatible with `pnetlab-go`, `pnet-azam-selfheal`, Apache or Pure-Go ingress, and `eve-pnet`.
 
 ---
@@ -15,7 +15,7 @@
 ### 1.2 What Already Works Correctly in Stock PNetLab Go
 * **Kernel-Level cBPF Filtering (`pnetlab-linkwatchd.py` + `pnet_bpfcompile.py`):** Attaches classic BPF via `SO_ATTACH_FILTER` on an unbound protocol-`0` `AF_PACKET` socket before `bind()` (zero unfiltered packet race), reads kernel-stripped outer 802.1Q VLAN tags via `PACKET_AUXDATA`, bounds flood CPU via `MAX_READS_PER_TICK = 400`, supports non-destructive `SIGHUP` reload diffing without resetting surviving filter counters, and decodes L2/L3 protocols cleanly (`OSPF`, `BGP`, `EIGRP`, `IS-IS`, `VXLAN`, `MPLS`, `LLDP`, `STP/RSTP/PVST+`, `DHCP`).
 * **Input Validation & Teardown (`pnetlab-webd` `/pnq-linkwatch.php`):** Rejects out-of-range `vlan_id` (`400`) and conflicting `ip_proto + proto` (`400`), resolves Master (`vunl...`) + Docker TAPs (`dockerOnly` `200`), and stops `pnet-linkwatch-*` immediately on explicit `{action: "stop"}`.
-* **Sidebar & Toolbar Hooks (`lab-shell.BB9UCeDV.js`):** Both `#pnq-netwatch` in `#lab-sidebar` and `.pnq-watch-toggle` in `#pnetlab-quickbar` open Network Watcher cleanly.
+* **Sidebar & Toolbar Hooks (`lab-shell.Dbu48uSd.js`):** Both `#pnq-netwatch` in `#lab-sidebar` and `.pnq-watch-toggle` in `#pnetlab-quickbar` open Network Watcher cleanly.
 
 ### 1.3 Confirmed Bugs Found During Live Audit
 | ID | Severity | Live Measurement / Evidence | Root Cause |
@@ -24,20 +24,20 @@
 | **NW-BUG-02** | **Critical (UI)** | Measured **`srcIpWidth: 12px`** (`12 px` vertical slit!) + horizontal scrollbar inside filter list | Panel width (`340px`) is too narrow for `.pnq-nw-adv`'s single-row 6-field flex layout (`src IP`, `dst IP`, `port`, `VLAN`, `IP proto`, `proto`), crushing IP text inputs to ~12 px and overflowing horizontally. |
 | **NW-BUG-03** | **High (Contrast/CSS)** | Measured **`Start` button `bg: rgb(10,132,255)` / `Stop` `bg: rgb(182,35,36)` with `fg: rgb(0, 23, 46)`** dark navy text; filter selects forced to `height: 30px` | Legacy `/themes/default/css/pnetlab-network-watcher.css` (`!important` rules) + `pnetlab-enhance-v2.css` collide with Svelte component CSS (`svelte-lbi1xc`), breaking `.pnq-nw-go` text contrast and inflating selects. |
 | **NW-BUG-04** | **Medium (UX Bleed)** | Scrollbar/content clipping on left/right edges; `Pause on first draw` fades into background; `-10px` margin bleed | `.pnq-nw-motion` & `.pnq-nw-inspector` use `margin: 0 -10px`, checkbox lacks visible accent styling, and `.pnq-nw-body` horizontal overflow clips left buttons. |
-| **NW-BUG-05** | **Medium (Functional)** | Strict `===` interface label check in `Me()` (`lab-shell.BB9UCeDV.js`); `180s` linger after tab close | Parallel/ECMP links fall back to `V[0]` whenever normalized TAP labels (`e0/0` vs `Ethernet0/0`) differ; closing tab without pressing `Stop` leaves `pnetlab-linkwatchd.py` running until `hb_timeout` (`180 s`). |
+| **NW-BUG-05** | **Medium (Functional)** | Strict `===` interface label check in `Me()` (`lab-shell.Dbu48uSd.js`); `180s` linger after tab close | Parallel/ECMP links fall back to `V[0]` whenever normalized TAP labels (`e0/0` vs `Ethernet0/0`) differ; closing tab without pressing `Stop` leaves `pnetlab-linkwatchd.py` running until `hb_timeout` (`180 s`). |
 
 ---
 
-## 2. Implementation Plan Inside `Azam-Patches/`
+## 2. Implementation Plan Inside `Azam/Patches/`
 
-All fixes and enhancements are packaged as an idempotent `Azam-Patches` module integrated cleanly with `apply-fixes.py`, `pnet-azam-postupgrade.service`, and `test-suite.py`.
+All fixes and enhancements are packaged as an idempotent `Azam/Patches` module integrated cleanly with `apply-fixes.py`, `pnet-azam-postupgrade.service`, and `test-suite.py`.
 
-### 2.1 New & Updated Files in `Azam-Patches/`
+### 2.1 New & Updated Files in `Azam/Patches/`
 | File | Role |
 | :--- | :--- |
-| `Azam-Patches/scripts/patch-network-watcher.py` | Idempotent `--apply` / `--dry-run` / `--check` / `--rollback` patcher updating: (1) `lab-shell.*.js` (`JK` styles, `Me()` interface normalization, `pagehide`/`beforeunload` beacon teardown, quick presets & mini top-flows counter), (2) `themes/default/css/pnetlab-network-watcher.css` (neutralizes conflicting `30px` `!important` / `680px` overrides cleanly + `?v=azam4` cache-bust on `themes/default/index.html`), and (3) `/opt/unetlab/scripts/pnetlab-linkwatchd.py` (mode-aware decode fast-path + flood/dropped telemetry). |
-| `Azam-Patches/apply-fixes.py` | Registers `("patch-network-watcher.py", "Network Watcher UI/lifecycle fixes & enhancements")` in `HOST_PATCH_SCRIPTS` so `--check`, `--rollback`, `--host-only`, and APT post-upgrade reconcile run it automatically. |
-| `Azam-Patches/scripts/test-suite.py` | Adds **Optimization 21: Network Watcher UI, Contrast, ECMP Normalization & Teardown** to verify patch presence and runtime health. |
+| `Azam/Patches/scripts/patch-network-watcher.py` | Idempotent `--apply` / `--dry-run` / `--check` / `--rollback` patcher updating: (1) `lab-shell.*.js` (`JK` styles, `Me()` interface normalization, `pagehide`/`beforeunload` beacon teardown, quick presets & mini top-flows counter), (2) `themes/default/css/pnetlab-network-watcher.css` (neutralizes conflicting `30px` `!important` / `680px` overrides cleanly + `?v=azam4` cache-bust on `themes/default/index.html`), and (3) `/opt/unetlab/scripts/pnetlab-linkwatchd.py` (mode-aware decode fast-path + flood/dropped telemetry). |
+| `Azam/Patches/apply-fixes.py` | Registers `("patch-network-watcher.py", "Network Watcher UI/lifecycle fixes & enhancements")` in `HOST_PATCH_SCRIPTS` so `--check`, `--rollback`, `--host-only`, and APT post-upgrade reconcile run it automatically. |
+| `Azam/Patches/scripts/test-suite.py` | Adds **Optimization 31: Universal Network Watcher Fixes & Telemetry** to verify patch presence and runtime health. |
 
 ---
 
@@ -78,7 +78,7 @@ All fixes and enhancements are packaged as an idempotent `Azam-Patches` module i
 16. **Inline Per-Row Validation Highlight (`#16`):** Highlight the specific invalid filter row with a subtle red outline and inline hint if invalid IP/VLAN/proto combos are entered, instead of letting one bad row fail all other active filters.
 17. **Clearer Protocol Examples & Placeholders (`#17`):** Replace cryptic placeholders cleanly (`src IP` -> `IP or CIDR`, `VLAN` -> `1-4094 tagged`, `IP proto` -> `89 OSPF / 47 GRE`) so any user configures complex filters without guessing.
 
-### Phase 3 — UI Quick Bundles & Backend Fast-Path (`Azam-Patches` Scope)
+### Phase 3 — UI Quick Bundles & Backend Fast-Path (`Azam/Patches` Scope)
 1. **1-Click Quick Debug Bundles:** Top chip strip (`OSPF+BGP`, `STP+CDP+LLDP`, `ARP+ICMP`) populating multi-filter setups in one click inside `.pnq-nw-panel`.
 2. **`pnetlab-linkwatchd.py` Smart Decode Fast-Path + Burst Telemetry:** Check `now - st["last_sum_ts"] >= self.interval` **before** slicing/copying `self.buf[:min(wirelen, SNAPLEN)]` or calling `describe_packet()`, eliminating per-packet decode overhead between sample windows while preserving exact `pps` / `total` / `last_ts`, and emit `"capped": True` if `MAX_READS_PER_TICK` saturates so the UI shows `⚠ Flood capped`.
 
@@ -86,10 +86,10 @@ All fixes and enhancements are packaged as an idempotent `Azam-Patches` module i
 
 ## 4. Automated Verification Matrix
 
-1. **Dry Verification (`python3 Azam-Patches/scripts/patch-network-watcher.py --check` + unit fixtures):**
+1. **Dry Verification (`python3 Azam/Patches/scripts/patch-network-watcher.py --check` + unit fixtures):**
    - Verify patch application, idempotency (`--check` exit `0`), and byte-identical restoration (`--rollback` against `.orig`).
    - Run Python unit tests on `pnetlab-linkwatchd.py` (`drain()` rate-limit decode skip + `capped` flood indicator).
    - Verify offline Chrome CDP geometry & behavior: `closeBtnOverlap === false`, `srcIpWidth >= 110px`, `.pnq-nw-go` foreground luminance contrast `>= 4.5:1`, normalized `Me()` ECMP match, `pagehide` beacon fire, `1-WAY` asymmetric alert badge, `👁` mute filter toggle, `peak pps` sparkline update, JSON profile import/export, idle auto-stop timer, `DSCP` badge, `DROP +N` badge, live-boot node `reconfigure()`, `Live Active Flows` search/sort, `PPS ↔ Kbps/Mbps` toggle, `Dock ↔ Float` toggle, and inline row validation.
 2. **Live Verification (`--url <target-pnetlab-url>`, standalone or Master+Satellite):**
-   - Run `python3 Azam-Patches/apply-fixes.py --host-only --check` + `test-suite.py` (`Optimization 21` PASS) + `eve-pnet` coexistence check (`apply-eve-pnet.sh --check` clean if installed).
+   - Run `python3 Azam/Patches/apply-fixes.py --host-only --check` + `test-suite.py` (`36/36` / `Optimization 31` PASS) + `eve-pnet` coexistence check (`apply-eve-pnet.sh --check` clean if installed).
    - Drive headless Chrome CDP against a live test lab on any PNetLab instance: confirm live packet capture across parallel & bridge links, verify Dark + Light themes visually, confirm instant `pnet-linkwatch-*` termination on page navigation, and clean up temporary test labs afterward.

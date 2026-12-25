@@ -28,10 +28,10 @@
 
 ---
 
-## 2. Universal Implementation Plan (`Azam-Patches/`)
+## 2. Universal Implementation Plan (`Azam/Patches/`)
 
-### 2.1 Files to Add / Update (Strictly Inside `Azam-Patches/`)
-1. **`Azam-Patches/scripts/patch-topology-overlays.py`** (supports `--dry-run`, `--check`, `--rollback`, `--root <dir>`):
+### 2.1 Files to Add / Update (Strictly Inside `Azam/Patches/`)
+1. **`Azam/Patches/scripts/patch-topology-overlays.py`** (supports `--dry-run`, `--check`, `--rollback`, `--root <dir>`):
    - **Backend (`pnet_routeoverlay.py` + `pnet_topomap.py`):**
      - Upgrade `spf_tree()`, `_edge_costs()`, `annotate_ospf_rib()`, `trace_bgp()`, and `trace_eigrp()` to compute over physical adjacencies `(a, b, a_if, b_if)`, emit `"a_if"` and `"b_if"` on every output edge, and compute per-link shortest/equal-cost selection without overwriting parallel links.
      - Extend `canon_if()` for `ge-`/`xe-`/`et-`, `eth`/`ens`/`swp`, and `.subif` normalization; extend `parse_ospf_if_brief()` and `parse_route_table()` for Arista EOS, FRR/Linux, and IPv6 prefixes.
@@ -39,22 +39,22 @@
    - **Frontend Bundle & CSS (`lab-shell.*.js`, `pnetlab-topology-overlay.css`, `themes/*/index.html`):**
      - Adjust `.pnq-ov-panel` default `top` to `58px` and `max-height: calc(100% - 70px)` in `lab-shell` / overlay CSS so it cleanly clears `.pnq-undo-bar` and `#pnq-nh-pill`.
      - Ensure `Gi()` refreshes `/pnq-overlay.php?list=1` cleanly when opening `.pnq-ov-panel` even if nodes booted earlier (`OV-BUG-04`).
-     - Deploy `Azam-Patches/overlays/pnetlab-topology-overlays-enhancements.js` (`?v=azamov1`) cleanly into `themes/*/js/` and `themes/*/index.html`, preserving existing `?v=...` tags (`?v=azam3`, `?v=azampi1`).
-2. **`Azam-Patches/overlays/pnetlab-topology-overlays-enhancements.js`** (100% Pure Vanilla JS + scoped CSS, zero runtime CPU/RAM when idle):
+     - Deploy `Azam/Patches/overlays/pnetlab-topology-overlays-enhancements.js` (`?v=azamov1`) cleanly into `themes/*/js/` and `themes/*/index.html`, preserving existing `?v=...` tags (`?v=azam3`, `?v=azampi1`).
+2. **`Azam/Patches/overlays/pnetlab-topology-overlays-enhancements.js`** (100% Pure Vanilla JS + scoped CSS, zero runtime CPU/RAM when idle):
    - `OV-BUG-01` CSS/DOM safety clamp (`top: 58px` initial + drag clamp `>= 58px`, never clipped behind Undo/Notifications).
    - **Live Prefix / VLAN Filter Input + Protocol Chips** (`All` / `O` / `B` / `D` / `S` / `C`) injected into `.pnq-ov-p-list` when choosing prefixes/VLANs.
    - **Expandable SPF / Path Summary Drawer** (shows node distances, ECMP ties, unreachable nodes, off-canvas exits, and warnings clearly inside the legend).
    - **`Copy MD` & `Export JSON`** buttons in `.pnq-ov-p-legfoot` (formats the active overlay edges, distances, roles, and warnings into Markdown/JSON).
    - **Root Refresh (`↻`) + Watch Counter (`Watching`)** + **`Light`-Theme Contrast CSS** tokens (`body:not(.pnq-dark)` / `.pnq-theme-light`).
    - `window.__pnqOvEnhancer` test hook for automated offline & live CDP verification.
-3. **`Azam-Patches/apply-fixes.py` & `Azam-Patches/scripts/test-suite.py`:**
+3. **`Azam/Patches/apply-fixes.py` & `Azam/Patches/scripts/test-suite.py`:**
    - Register `patch-topology-overlays.py` in `HOST_PATCH_SCRIPTS` and add `Optimization 33` verification check.
 
 ---
 
 ## 3. Verification Plan (Zero Manual Testing Needed)
 1. **Offline Dry Suite (`scratch/test_ov_dry.py`):**
-   - Sandbox test against extracted `lab-shell.BB9UCeDV.js`, `pnet_routeoverlay.py`, `pnet_topomap.py`, `pnetlab-topology-overlay.css`, and `index.html`: pre `--check` != 0 -> apply -> `--check` == 0 -> preserve `?v=azam3` & `?v=azampi1` -> `--rollback` restores exact SHA-256 hashes.
+   - Sandbox test against extracted `lab-shell.Dbu48uSd.js` (`8.4.6`) / `lab-shell.BB9UCeDV.js` (`8.4.1`), `pnet_routeoverlay.py`, `pnet_topomap.py`, `pnetlab-topology-overlay.css`, and `index.html`: pre `--check` != 0 -> apply -> `--check` == 0 -> preserve `?v=azam3` & `?v=azampi1` -> `--rollback` restores exact SHA-256 hashes.
    - Run `pnet_topomap.py` and `pnet_routeoverlay.py` built-in self-tests + new unit tests for **parallel OSPF/BGP/EIGRP links (`Gi0/1` cost 10 vs `Gi0/2` cost 10 ECMP & `Gi0/2` cost 100)**, **EOS & FRR `show ip ospf interface brief`**, **FRR/IPv6 `show ip route`**, and **clustered/multi-node `annotate_ospf_rib`**.
    - Offline Chrome CDP DOM test validating `.pnq-ov-panel` top clearance (`top >= 58`), Light-theme contrast, Prefix/Protocol live search filtering, `Copy MD` / `Export JSON`, and SPF Distance drawer.
 2. **Deploy & Live Verify (`R9-Master` `192.168.1.23` & `R7-SAT` `192.168.1.18`):**

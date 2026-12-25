@@ -2,7 +2,7 @@
 
 **Selected Appearance:** **Compact 4E-4 — Narrow Two-Tier Micro Box** (`~236–300 px` elastic narrow width, all decided details included)  
 **Approved Scope:** **Base 4E-4 + Upgrades #1–#5 + Refinements (VLAN/VRF/LAG/Rate pills, MTU/Carrier check, Live/Cfg dot + `[↻]` re-probe, On-Hover Traffic Heartbeat, Interface Description sub-hint, Parallel Link `◀ 1/3 ▶` Switcher, Drag/Pan Guard + Trigger Delay Selector, Anti-Overlap Placement & Light/High-Contrast Sync)**  
-**Architecture:** **Go + Vanilla JS/CSS Hybrid** (`pnet-extd` on-demand endpoint + `ui/lab-ext/link-hover.js` ES Module + `ui/ext.css`), zero edits to upstream `lab-shell.*.js` or `Azam-Patches/`, protected by `AbortController` sweep cancellation, 1-shot node interface caching, MAC-direction disambiguation, and a `sync.Pool` max-2 concurrency limiter.
+**Architecture:** **Go + Vanilla JS/CSS Hybrid** (`pnet-extd` on-demand endpoint + `ui/lab-ext/link-hover.js` ES Module + `ui/ext.css`), zero edits to upstream `lab-shell.*.js` or `Azam/Patches/`, protected by `AbortController` sweep cancellation, 1-shot node interface caching, MAC-direction disambiguation, and a `sync.Pool` max-2 concurrency limiter.
 
 ---
 
@@ -102,7 +102,7 @@ Integrated into `build.sh` and `test-eve-pnet.py --dry`:
 *(Executed end-to-end by the automated runner against **`R9-Master (192.168.1.23)`** and **`R7-SAT (192.168.1.18)`** on a dedicated multi-scenario test lab—no manual clicks needed. Because **`Desktop-SAT (192.168.1.8)`** is offline until Jan 1, its catch-up apply/live checks will be appended to the Desktop runbook alongside implementation.)*
 
 * **`L1` — Host, Satellite, Live-Wire IP & Security Verification:**
-  * Apply bundle via `apply-eve-pnet.py --apply` on Master & R7-SAT; assert `GET /api/ext/health` = `ok`, `GET /api/health` = `overall: "ok"`, and `Azam-Patches/scripts/test-suite.py` = `20/20` PASS.
+  * Apply bundle via `apply-eve-pnet.py --apply` on Master & R7-SAT; assert `GET /api/ext/health` = `ok`, `GET /api/health` = `overall: "ok"`, and `Azam/Patches/scripts/test-suite.py` = `36/36` PASS.
   * Spin up a live verification topology containing: (a) Router A ↔ Router B with saved Startup-Config (`cfg`), (b) Router C with live unsaved CLI/Docker IP (`live` via `AF_PACKET` / Docker socket), (c) Cross-host Master `[M]` ↔ R7-SAT `[R7]` link, (d) Subnet-mismatched + Jumbo-MTU mismatched (`9000≠1500`) pair, (e) 3x parallel ECMP links, (f) L2 trunk / Po1 / stopped node, and (g) Cloud `pnet0` bridge with 2+ peers.
   * Probe `GET /api/ext/link-info`: verify live vs cfg discrimination, Master vs R7-SAT probe accuracy, HTTP `401` unauthenticated, and HTTP `400` on invalid `?iface=`.
 * **`L2` — Automated Chrome CDP Test Matrix (1-to-1 Verification of Every Feature):**
