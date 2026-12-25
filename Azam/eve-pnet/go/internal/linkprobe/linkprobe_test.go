@@ -66,6 +66,12 @@ func TestParseEthernetFrameAndMACAttribution(t *testing.T) {
 		t.Fatalf("MAC attribution mismatch: %+v", res)
 	}
 
+	var resNoMAC ProbeResult
+	AttributeFrame(fi, "", &resNoMAC)
+	if resNoMAC.LocalIP != "" || resNoMAC.PeerIP != "10.10.1.2" || resNoMAC.PeerMAC != "00:1b:17:cc:dd:02" {
+		t.Fatalf("unknown-MAC attribution must not guess LocalIP: %+v", resNoMAC)
+	}
+
 	// 2. Reject APIPA 169.254.10.5 and Multicast 224.0.0.251
 	ipPkt := make([]byte, 20)
 	ipPkt[0] = 0x45

@@ -18,7 +18,8 @@
   var MUTE_STYLE_ID = 'pnq-nw-mute-css';
   var ENH_MARKER = '/* AZAM-PATCH:NW-UI */';
 
-  var mutedFilterIds = new Set();
+  var mutedFilterIds = new Set(); // stable canonical filter keys (expr#occ)
+  var activeFilterKeysByFid = new Map(); // backend fid -> canonical filter key
   var flowState = new Map(); // key -> flow telemetry record
   var latestLinks = [];
   var latestSnap = null;
@@ -129,6 +130,80 @@
     (document.head || document.documentElement).appendChild(st);
   }
 
+  function canonicalFilterSig(spec) {
+    if (!spec || typeof spec !== 'object') return '';
+    var proto = String(spec.proto || '').trim().toLowerCase();
+    if (proto === 'any') proto = '';
+    var ipProto = spec.ip_proto == null ? '' : String(spec.ip_proto).trim();
+    return [
+      String(spec.preset || '').trim().toLowerCase(),
+      String(spec.version || '').trim().toLowerCase(),
+      String(spec.subtype || '').trim().toLowerCase(),
+      String(spec.subtype_arg || '').trim().toLowerCase(),
+      String(spec.src_ip || '').trim().toLowerCase(),
+      String(spec.dst_ip || '').trim().toLowerCase(),
+      spec.port == null ? '' : String(spec.port).trim(),
+      spec.vlan_id == null ? '' : String(spec.vlan_id).trim(),
+      ipProto,
+      proto
+    ].join('|');
+  }
+
+  function readRowFilterSpec(row) {
+    var adv = row.nextElementSibling && row.nextElementSibling.classList.contains('pnq-nw-adv')
+      ? row.nextElementSibling : null;
+    var val = function (root, sel) {
+      var el = root ? root.querySelector(sel) : null;
+      return el && el.value != null ? String(el.value).trim() : '';
+    };
+    var ips = adv ? adv.querySelectorAll('.pnq-nw-ip') : [];
+    return {
+      preset: val(row, '.pnq-nw-preset'),
+      version: val(row, '.pnq-nw-ver'),
+      subtype: val(row, '.pnq-nw-sub'),
+      subtype_arg: val(row, '.pnq-nw-arg'),
+      src_ip: ips[0] && ips[0].value != null ? String(ips[0].value).trim() : '',
+      dst_ip: ips[1] && ips[1].value != null ? String(ips[1].value).trim() : '',
+      port: val(adv, '.pnq-nw-port'),
+      vlan_id: val(adv, '.pnq-nw-vlan'),
+      ip_proto: val(adv, '.pnq-nw-ipproto'),
+      proto: val(adv, '.pnq-nw-proto')
+    };
+  }
+
+  function syncActiveFilterMap(filters) {
+    if (!Array.isArray(filters)) return;
+    var next = new Map();
+    var occ = Object.create(null);
+    filters.forEach(function (spec, i) {
+      if (!spec || typeof spec !== 'object') return;
+      var fid = spec.id ? String(spec.id) : ('f' + i);
+      var sig = canonicalFilterSig(spec);
+      var n = occ[sig] || 0;
+      occ[sig] = n + 1;
+      next.set(fid, sig + '#' + n);
+    });
+    if (next.size > 0) activeFilterKeysByFid = next;
+  }
+
+  function rowFilterKeyMap(panel) {
+    var map = new Map();
+    var occ = Object.create(null);
+    panel.querySelectorAll('.pnq-nw-row').forEach(function (row) {
+      var sig = canonicalFilterSig(readRowFilterSpec(row));
+      var n = occ[sig] || 0;
+      occ[sig] = n + 1;
+      map.set(row, sig + '#' + n);
+    });
+    return map;
+  }
+
+  function escapeCssAttr(val) {
+    var s = String(val == null ? '' : val);
+    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(s);
+    return s.replace(/["\\]/g, '\\$&');
+  }
+
   function updateMuteCss() {
     var st = document.getElementById(MUTE_STYLE_ID);
     if (!st) {
@@ -137,10 +212,17 @@
       (document.head || document.documentElement).appendChild(st);
     }
     var rules = [];
-    mutedFilterIds.forEach(function (idx) {
-      rules.push('.pnq-nw-row[data-pnq-fid="' + idx + '"] { opacity: 0.45; }');
+    mutedFilterIds.forEach(function (fidKey) {
+      rules.push('.pnq-nw-row[data-pnq-fid="' + escapeCssAttr(fidKey) + '"] { opacity: 0.45; }');
     });
     st.textContent = rules.join('\n');
+  }
+
+  function syncRowMuteState(row, fidKey) {
+    var muted = Boolean(fidKey) && mutedFilterIds.has(fidKey);
+    var eye = row.querySelector('.pnq-nw-eye');
+    if (eye) eye.classList.toggle('is-muted', muted);
+    row.classList.toggle('pnq-nw-row-muted', muted);
   }
 
   function setNativeVal(el, val) {
@@ -216,7 +298,8 @@
 
   function enhanceFilterRows(panel) {
     var rows = panel.querySelectorAll('.pnq-nw-row');
-    rows.forEach(function (row, idx) {
+    var keyMap = rowFilterKeyMap(panel);
+    rows.forEach(function (row) {
       var adv = row.nextElementSibling && row.nextElementSibling.classList.contains('pnq-nw-adv')
         ? row.nextElementSibling : null;
 
@@ -238,8 +321,28 @@
         validateAdvContainer(row, adv);
       }
 
-      // #5 Per-filter mute Eye button
-      row.setAttribute('data-pnq-fid', String(idx));
+      // #5 Per-filter mute Eye button keyed by stable expression signature (immune to row deletion shifts)
+      var fidKey = keyMap.get(row) || '';
+      row.setAttribute('data-pnq-fid', fidKey);
+      if (!row.dataset.pnqKeyBound) {
+        row.dataset.pnqKeyBound = '1';
+        var onUserEdit = function (ev) {
+          if (!ev || !ev.isTrusted) return;
+          var prevKey = row.getAttribute('data-pnq-fid') || '';
+          var nextKey = rowFilterKeyMap(panel).get(row) || '';
+          if (prevKey && nextKey && prevKey !== nextKey && mutedFilterIds.has(prevKey)) {
+            mutedFilterIds.delete(prevKey);
+            mutedFilterIds.add(nextKey);
+          }
+          enhanceFilterRows(panel);
+        };
+        row.addEventListener('input', onUserEdit);
+        row.addEventListener('change', onUserEdit);
+        if (adv) {
+          adv.addEventListener('input', onUserEdit);
+          adv.addEventListener('change', onUserEdit);
+        }
+      }
       if (!row.querySelector('.pnq-nw-eye')) {
         var eye = document.createElement('button');
         eye.type = 'button';
@@ -250,29 +353,20 @@
         if (del) row.insertBefore(eye, del);
         else row.appendChild(eye);
 
-        var getRowIdx = function () {
-          var allRows = Array.from(panel.querySelectorAll('.pnq-nw-row'));
-          return allRows.indexOf(row);
-        };
-        var syncEye = function () {
-          var rIdx = getRowIdx();
-          var muted = rIdx >= 0 && mutedFilterIds.has(rIdx);
-          eye.classList.toggle('is-muted', muted);
-          row.classList.toggle('pnq-nw-row-muted', muted);
+        eye.onclick = function (ev) {
+          ev.stopPropagation();
+          var curKey = row.getAttribute('data-pnq-fid') || '';
+          if (!curKey) return;
+          if (mutedFilterIds.has(curKey)) mutedFilterIds.delete(curKey);
+          else mutedFilterIds.add(curKey);
+          syncRowMuteState(row, curKey);
           updateMuteCss();
           renderFlows(panel);
         };
-        eye.onclick = function (ev) {
-          ev.stopPropagation();
-          var rIdx = getRowIdx();
-          if (rIdx < 0) return;
-          if (mutedFilterIds.has(rIdx)) mutedFilterIds.delete(rIdx);
-          else mutedFilterIds.add(rIdx);
-          syncEye();
-        };
-        syncEye();
       }
+      syncRowMuteState(row, fidKey);
     });
+    updateMuteCss();
   }
 
   function applyQuickBundle(panel, specs) {
@@ -386,9 +480,11 @@
       var isCapped = Boolean(snap.capped && snap.capped[tapName]);
 
       var snapFids = Array.isArray(snap.filters) ? snap.filters : [];
+      if (snapFids.length && typeof snapFids[0] === 'object') syncActiveFilterMap(snapFids);
       Object.keys(perFid).forEach(function (fid, sparseIdx) {
-        var fPos = snapFids.length ? snapFids.indexOf(fid) : sparseIdx;
+        var fPos = snapFids.length && typeof snapFids[0] !== 'object' ? snapFids.indexOf(fid) : sparseIdx;
         var fIdx = fPos >= 0 ? fPos : sparseIdx;
+        var fKey = activeFilterKeysByFid.get(fid) || fid;
         var dirObj = perFid[fid] || {};
         var o = dirObj.out || {};
         var i = dirObj.in || {};
@@ -402,9 +498,11 @@
 
         var key = tapName + '|' + fid;
         var cur = flowState.get(key) || {
-          key: key, tap: tapName, fid: fid, fIdx: fIdx, link: lk,
+          key: key, tap: tapName, fid: fid, fIdx: fIdx, fKey: fKey, link: lk,
           hist: [], peakPps: 0, peakKbps: 0, oneWaySince: 0, resetBase: 0
         };
+        cur.fIdx = fIdx;
+        cur.fKey = fKey;
         cur.link = lk;
         cur.pps = pps;
         cur.outPps = outPps;
@@ -456,9 +554,18 @@
     var box = panel.querySelector('#pnq-nw-flows-list');
     if (!box) return;
     var items = [];
-    var rowColors = Array.from(panel.querySelectorAll('.pnq-nw-color')).map(function (b) { return b.style.backgroundColor || '#607d8b'; });
+    var rowColors = [];
+    var rowColorByKey = new Map();
+    panel.querySelectorAll('.pnq-nw-row').forEach(function (r) {
+      var cb = r.querySelector('.pnq-nw-color');
+      var c = (cb && cb.style.backgroundColor) || '#607d8b';
+      rowColors.push(c);
+      var k = r.getAttribute('data-pnq-fid') || '';
+      if (k && !rowColorByKey.has(k)) rowColorByKey.set(k, c);
+    });
     flowState.forEach(function (rec) {
-      if (mutedFilterIds.has(rec.fIdx)) return;
+      var fKey = rec.fKey || activeFilterKeysByFid.get(rec.fid) || rec.fid;
+      if (mutedFilterIds.has(fKey)) return;
       var srcN = (rec.link.src && rec.link.src.name) || rec.tap;
       var dstN = (rec.link.dst && rec.link.dst.name) || 'Net';
       var lbl = srcN + ' ' + ((rec.link.src && rec.link.src.iface) || '') + ' ' + dstN + ' ' + ((rec.link.dst && rec.link.dst.iface) || '') + ' ' + (rec.last || '');
@@ -489,7 +596,8 @@
     };
     box.innerHTML = '';
     items.slice(0, 24).forEach(function (rec) {
-      var rawCol = String(rowColors[rec.fIdx] || '#38bdf8');
+      var fKey = rec.fKey || activeFilterKeysByFid.get(rec.fid) || rec.fid;
+      var rawCol = String(rowColorByKey.get(fKey) || rowColors[rec.fIdx] || '#38bdf8');
       var col = /^(?:#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/.test(rawCol.trim()) ? rawCol.trim() : '#38bdf8';
       var srcStr = ((rec.link.src && rec.link.src.name) || rec.tap) + (rec.link.src && rec.link.src.iface ? ' ' + rec.link.src.iface : '');
       var dstStr = ((rec.link.dst && rec.link.dst.name) || 'Net') + (rec.link.dst && rec.link.dst.iface ? ' ' + rec.link.dst.iface : '');
@@ -771,8 +879,16 @@
   // Intercept /pnq-linkwatch.php responses passively (feeds Live Active Flows + #5 Per-Filter Mute)
   var origFetch = window.fetch;
   if (typeof origFetch === 'function') {
-    window.fetch = function (input) {
+    window.fetch = function (input, init) {
       var url = typeof input === 'string' ? input : (input && input.url) || '';
+      if (url.indexOf('/pnq-linkwatch.php') >= 0 && init && typeof init.body === 'string') {
+        try {
+          var reqBody = JSON.parse(init.body);
+          if (reqBody && reqBody.action === 'start' && Array.isArray(reqBody.filters)) {
+            syncActiveFilterMap(reqBody.filters);
+          }
+        } catch (_) {}
+      }
       var p = origFetch.apply(this, arguments);
       if (url.indexOf('/pnq-linkwatch.php') < 0) return p;
       return p.then(function (resp) {
@@ -790,17 +906,22 @@
           }
           if (mutedFilterIds.size > 0 && j.snapshot && j.snapshot.taps) {
             var taps = j.snapshot.taps;
-            var fids = Array.isArray(j.snapshot.filters) ? j.snapshot.filters : [];
+            var changed = false;
             Object.keys(taps).forEach(function (t) {
-              Object.keys(taps[t]).forEach(function (fid, idx) {
-                var fPos = fids.length ? fids.indexOf(fid) : idx;
-                if (mutedFilterIds.has(fPos >= 0 ? fPos : idx)) delete taps[t][fid];
+              Object.keys(taps[t]).forEach(function (fid) {
+                var fKey = activeFilterKeysByFid.get(fid) || fid;
+                if (mutedFilterIds.has(fKey)) {
+                  delete taps[t][fid];
+                  changed = true;
+                }
               });
             });
-            var newHdrs = new Headers(resp.headers);
-            newHdrs.delete('content-length');
-            newHdrs.delete('content-encoding');
-            return new Response(JSON.stringify(j), { status: resp.status, statusText: resp.statusText, headers: newHdrs });
+            if (changed) {
+              var newHdrs = new Headers(resp.headers);
+              newHdrs.delete('content-length');
+              newHdrs.delete('content-encoding');
+              return new Response(JSON.stringify(j), { status: resp.status, statusText: resp.statusText, headers: newHdrs });
+            }
           }
           return resp;
         }).catch(function () { return resp; });

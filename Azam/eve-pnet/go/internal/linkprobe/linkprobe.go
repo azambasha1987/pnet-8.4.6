@@ -353,14 +353,13 @@ func AttributeFrame(fi FrameInfo, localMAC string, res *ProbeResult) {
 			}
 		}
 	} else {
+		// Without localMAC we cannot determine frame direction; expose the sender only as peer_ip
+		// so link-hover.js renders "peer <ip>" instead of misattributing a peer IP as local_ip.
 		if fi.SrcIP != "" && res.PeerIP == "" {
 			res.PeerIP = fi.SrcIP
 		}
-		if fi.SrcMAC != "" && res.PeerMAC == "" {
+		if fi.SrcMAC != "" && fi.SrcMAC != "ff:ff:ff:ff:ff:ff" && res.PeerMAC == "" {
 			res.PeerMAC = fi.SrcMAC
-		}
-		if fi.DstIP != "" && res.LocalIP == "" && fi.DstIP != fi.SrcIP {
-			res.LocalIP = fi.DstIP
 		}
 	}
 	res.Source = fi.Kind

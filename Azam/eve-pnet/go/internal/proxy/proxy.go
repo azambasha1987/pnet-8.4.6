@@ -34,7 +34,7 @@ var copyBufPool = sync.Pool{
 // LifecycleHooks allows pnet-extd to reconcile Bugs 17 & 22 synchronously/immediately
 // without binary-patching webd/execd concurrency paths.
 type LifecycleHooks struct {
-	OnNodeEditSync func()
+	OnNodeEditSync func(targetPath string)
 	OnLabTeardown  func()
 }
 
@@ -84,18 +84,85 @@ type Handler struct {
 	teardownMore atomic.Bool
 }
 
+const labsRoot = "/opt/unetlab/labs"
+
+func validateLabTargetPath(raw string) string {
+	cand := strings.TrimSpace(raw)
+	if cand == "" || strings.ContainsAny(cand, "\x00\\") {
+		return ""
+	}
+	for _, seg := range strings.Split(cand, "/") {
+		if seg == ".." {
+			return ""
+		}
+	}
+	cleaned := path.Clean(cand)
+	if !strings.HasPrefix(cleaned, labsRoot+"/") || !strings.HasSuffix(strings.ToLower(cleaned), ".unl") {
+		return ""
+	}
+	return cleaned
+}
+
+func resolveLabUNLPath(sess *auth.LabSession) string {
+	if sess == nil {
+		return ""
+	}
+	p := strings.TrimSpace(sess.Path)
+	fn := strings.TrimSpace(sess.Filename)
+	if p == "" && fn == "" {
+		return ""
+	}
+	var candidate string
+	switch {
+	case p != "" && strings.HasSuffix(strings.ToLower(p), ".unl"):
+		candidate = p
+	case p != "" && fn != "":
+		if !strings.HasSuffix(strings.ToLower(fn), ".unl") {
+			fn += ".unl"
+		}
+		candidate = strings.TrimRight(p, "/") + "/" + strings.TrimLeft(fn, "/")
+	case fn != "":
+		if !strings.HasSuffix(strings.ToLower(fn), ".unl") {
+			fn += ".unl"
+		}
+		candidate = fn
+	default:
+		return ""
+	}
+	if strings.ContainsAny(candidate, "\x00\\") {
+		return ""
+	}
+	for _, seg := range strings.Split(candidate, "/") {
+		if seg == ".." {
+			return ""
+		}
+	}
+	if strings.HasPrefix(candidate, labsRoot+"/") {
+		return validateLabTargetPath(candidate)
+	}
+	rel := strings.TrimLeft(candidate, "/")
+	if rel == "" {
+		return ""
+	}
+	return validateLabTargetPath(labsRoot + "/" + rel)
+}
+
 // DefaultRuntimeHooks wires host pnet-sanitize-labs.py (Bug 17) and pnet-sat-orphan-cleanup.py (Bug 22)
 // when deployed on a Linux PNETLab host.
 func DefaultRuntimeHooks() LifecycleHooks {
 	return LifecycleHooks{
-		OnNodeEditSync: func() {
+		OnNodeEditSync: func(targetPath string) {
+			cleanTarget := validateLabTargetPath(targetPath)
+			if cleanTarget == "" {
+				return
+			}
 			const sanitizer = "/usr/local/bin/pnet-sanitize-labs.py"
 			if _, err := os.Stat(sanitizer); err != nil {
 				return
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_ = exec.CommandContext(ctx, "python3", sanitizer).Run()
+			_ = exec.CommandContext(ctx, "python3", sanitizer, cleanTarget).Run()
 		},
 		OnLabTeardown: func() {
 			const reaper = "/usr/local/bin/pnet-sat-orphan-cleanup.py"
@@ -358,7 +425,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			rec := newMemResponseWriter()
 			h.rp.ServeHTTP(rec, r)
 			if rec.status >= 200 && rec.status < 300 {
-				h.Hooks.OnNodeEditSync()
+				targetPath := ""
+				if h.authClient != nil {
+					fctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+					if sess, err := h.authClient.FetchLabSession(r.Clone(fctx)); err == nil {
+						targetPath = resolveLabUNLPath(sess)
+					}
+					cancel()
+				}
+				if targetPath != "" {
+					h.Hooks.OnNodeEditSync(targetPath)
+				}
 			}
 			writeCapturedResponse(w, rec.status, rec.hdr, rec.buf.Bytes())
 			return

@@ -223,6 +223,11 @@ func TestProxyNodeEditSyncHookAndWriteSerialization(t *testing.T) {
 	}
 
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/labs/session/info" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, `{"code":200,"data":{"path":"/Folder/demo.unl"}}`)
+			return
+		}
 		cur := inFlight.Add(1)
 		for {
 			prev := maxConcurrent.Load()
@@ -237,11 +242,17 @@ func TestProxyNodeEditSyncHookAndWriteSerialization(t *testing.T) {
 	}))
 	defer up.Close()
 
-	prx, err := New(up.URL, nil)
+	prx, err := New(up.URL, auth.NewClient(up.URL, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
-	prx.Hooks.OnNodeEditSync = func() { record("sync-hook-done") }
+	var syncedPaths []string
+	prx.Hooks.OnNodeEditSync = func(targetPath string) {
+		evMu.Lock()
+		syncedPaths = append(syncedPaths, targetPath)
+		evMu.Unlock()
+		record("sync-hook-done")
+	}
 	teardownDone := make(chan struct{}, 1)
 	prx.Hooks.OnLabTeardown = func() {
 		record("teardown-hook-done")
@@ -271,6 +282,9 @@ func TestProxyNodeEditSyncHookAndWriteSerialization(t *testing.T) {
 	if len(events) < 4 || events[0] != "sync-hook-done" || events[1] != "http-returned" {
 		t.Fatalf("expected sync hook before HTTP return, got %v", events)
 	}
+	if len(syncedPaths) != 2 || syncedPaths[0] != "/opt/unetlab/labs/Folder/demo.unl" || syncedPaths[1] != "/opt/unetlab/labs/Folder/demo.unl" {
+		t.Fatalf("expected targeted lab path passed to OnNodeEditSync, got %v", syncedPaths)
+	}
 
 	// Teardown trigger check
 	reqStop := httptest.NewRequest(http.MethodPost, "https://localhost/api/labs/session/nodes/stop", strings.NewReader(`{}`))
@@ -280,5 +294,30 @@ func TestProxyNodeEditSyncHookAndWriteSerialization(t *testing.T) {
 	case <-teardownDone:
 	case <-time.After(1 * time.Second):
 		t.Fatal("expected async teardown hook on nodes/stop")
+	}
+}
+
+func TestResolveLabUNLPath(t *testing.T) {
+	cases := []struct {
+		name string
+		sess *auth.LabSession
+		want string
+	}{
+		{"nil session", nil, ""},
+		{"empty session", &auth.LabSession{}, ""},
+		{"relative unl path", &auth.LabSession{Path: "/Folder/demo.unl"}, "/opt/unetlab/labs/Folder/demo.unl"},
+		{"dir plus filename", &auth.LabSession{Path: "/Folder", Filename: "demo.unl"}, "/opt/unetlab/labs/Folder/demo.unl"},
+		{"dir plus bare filename", &auth.LabSession{Path: "Folder", Filename: "demo"}, "/opt/unetlab/labs/Folder/demo.unl"},
+		{"filename only", &auth.LabSession{Filename: "demo.unl"}, "/opt/unetlab/labs/demo.unl"},
+		{"absolute under labs", &auth.LabSession{Path: "/opt/unetlab/labs/A/B.unl"}, "/opt/unetlab/labs/A/B.unl"},
+		{"traversal rejected", &auth.LabSession{Path: "../../etc/passwd.unl"}, ""},
+		{"mid traversal rejected", &auth.LabSession{Path: "/A/../B.unl"}, ""},
+		{"backslash rejected", &auth.LabSession{Path: `/Folder\demo.unl`}, ""},
+		{"non unl rejected", &auth.LabSession{Path: "/Folder/notlab.txt"}, ""},
+	}
+	for _, tc := range cases {
+		if got := resolveLabUNLPath(tc.sess); got != tc.want {
+			t.Errorf("%s: resolveLabUNLPath(%+v) = %q, want %q", tc.name, tc.sess, got, tc.want)
+		}
 	}
 }

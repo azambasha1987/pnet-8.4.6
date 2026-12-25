@@ -260,6 +260,17 @@ def update_theme_index(bundles, dry_run=False, check_mode=False):
     return updated_ok
 
 
+def _has_remaining_azam_marker(idx_path):
+    theme_dir = os.path.dirname(idx_path)
+    for js_path in sorted(glob.glob(os.path.join(theme_dir, "islands", "js", "lab-shell.*.js"))):
+        if not os.path.isfile(js_path):
+            continue
+        with open(js_path, "r", encoding="utf-8", errors="replace") as jf:
+            if "AZAM-PATCH:" in jf.read():
+                return True
+    return False
+
+
 def rollback(bundles, root="/"):
     restored = 0
     for bpath in bundles:
@@ -279,6 +290,9 @@ def rollback(bundles, root="/"):
     for pattern in globs:
         for idx_path in sorted(glob.glob(pattern)):
             if not os.path.isfile(idx_path):
+                continue
+            if _has_remaining_azam_marker(idx_path):
+                log(f"Keeping ?v=azam* in {idx_path} (sibling lab-shell.*.js still contains AZAM-PATCH: marker).", "INFO")
                 continue
             with open(idx_path, "r", encoding="utf-8", errors="replace") as f:
                 content = f.read()
