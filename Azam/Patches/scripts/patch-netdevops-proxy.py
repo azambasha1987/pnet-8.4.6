@@ -24,7 +24,6 @@ Usage:
 
 import base64
 import io
-import os
 import re
 import shutil
 import subprocess

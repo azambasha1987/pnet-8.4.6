@@ -17,7 +17,6 @@ import argparse
 import base64
 import json
 import os
-import shutil
 import socket
 import struct
 import subprocess
@@ -426,7 +425,7 @@ def run_live(base_url, user, pw, out_dir):
             """)
 
             # 4. Click each Studio skin, verify System -> Themes, Login Halo, Topology Canvas & Console
-            for idx, (skin_id, label, expected_rgb) in enumerate(SKINS, start=1):
+            for _idx, (skin_id, _label, _expected_rgb) in enumerate(SKINS, start=1):
                 drv.nav(f"{base}/main/#/system", wait=1.8)
                 clicked = drv.eval(f"""
                     const btn = document.querySelector('[data-azam-skin-option="{skin_id}"]');

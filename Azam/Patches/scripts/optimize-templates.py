@@ -324,7 +324,18 @@ def optimize_template_file(file_path):
         with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
             content = f.read()
 
+        # Fix case-sensitive Linux icon mismatch (Router.png -> router.png, 31 templates incl. dynamips/iol)
+        icon_fixed = re.sub(r"(?m)^([ \t]*icon:[ \t]*)Router\.png([ \t]*(?:#.*)?)$", r"\g<1>router.png\2", content)
         if not re.search(r"^\s*type:\s*[\"']?qemu[\"']?\s*(?:#.*)?$", content, re.IGNORECASE | re.MULTILINE):
+            icon_fixed = icon_fixed.replace("\r\n", "\n")
+            if icon_fixed != content.replace("\r\n", "\n"):
+                tmp_path = f"{file_path}.tmp.{os.getpid()}"
+                with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(icon_fixed)
+                os.chmod(tmp_path, 0o644)
+                os.replace(tmp_path, file_path)
+                _fix_perms(file_path)
+                return True
             return False
 
         tmpl_base = os.path.splitext(os.path.basename(file_path))[0]
@@ -334,19 +345,23 @@ def optimize_template_file(file_path):
         is_graphical = bool(re.search(r"^\s*console:\s*[\"']?(vnc|spice|rdp)[\"']?\s*(?:#.*)?$", content, re.IGNORECASE | re.MULTILINE))
         # Upstream ise/fmc7/ftd7 ship with console: vnc despite serial console support; migrate them to headless telnet.
         # Keep winserver/silverorch/versadir graphical (vnc) while tuning their default RAM, CPU flags, and QEMU version cleanly.
-        if not is_serial_or_telnet and t_lc == "osx" and "--machine" in content:
-            osx_new = re.sub(r"(?m)(^qemu_options:[ \t]*)--machine(?=[ =])", r"\1-machine", content, count=1).replace("\r\n", "\n")
-            if osx_new != content.replace("\r\n", "\n"):
+        # Fix macos*.yml bare `readonly` -> `readonly=on` and osx.yml `--machine` -> `-machine` before early graphical return.
+        if t_lc in ("macos", "macos_simple_kvm"):
+            icon_fixed = re.sub(r"(format=raw),readonly(,file=)", r"\1,readonly=on\2", icon_fixed)
+        if not is_serial_or_telnet and t_lc == "osx" and "--machine" in icon_fixed:
+            icon_fixed = re.sub(r"(?m)(^qemu_options:[ \t]*)--machine(?=[ =])", r"\1-machine", icon_fixed, count=1)
+        if (is_graphical or not is_serial_or_telnet) and t_lc not in (_HEADLESS_MIGRATE_TEMPLATES | _GRAPHICAL_TUNE_TEMPLATES):
+            icon_fixed = icon_fixed.replace("\r\n", "\n")
+            if icon_fixed != content.replace("\r\n", "\n"):
                 tmp_path = f"{file_path}.tmp.{os.getpid()}"
                 with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
-                    f.write(osx_new)
+                    f.write(icon_fixed)
                 os.chmod(tmp_path, 0o644)
                 os.replace(tmp_path, file_path)
                 _fix_perms(file_path)
                 return True
             return False
-        if (is_graphical or not is_serial_or_telnet) and t_lc not in (_HEADLESS_MIGRATE_TEMPLATES | _GRAPHICAL_TUNE_TEMPLATES):
-            return False
+        content = icon_fixed
 
         if yaml is not None:
             try:

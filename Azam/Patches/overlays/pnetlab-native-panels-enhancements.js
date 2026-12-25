@@ -248,7 +248,11 @@
       downloadFile('telemetry-' + (s.node.replace(/[^\w.-]+/g, '_') || 'node') + '.json', 'application/json', JSON.stringify(s, null, 2));
     });
 
-    var obs = new MutationObserver(updateDetails);
+    var nsObsTimer = 0;
+    var obs = new MutationObserver(function () {
+      if (nsObsTimer) return;
+      nsObsTimer = setTimeout(function () { nsObsTimer = 0; updateDetails(); }, 80);
+    });
     obs.observe(panel, { childList: true, subtree: true, attributes: true, attributeFilter: ['points'] });
     updateDetails();
   }
@@ -571,7 +575,11 @@
 
       var invEl = modal.querySelector('#pnq-roce-inventory');
       if (invEl) {
-        new MutationObserver(applyInvFilter).observe(invEl, { childList: true, subtree: true });
+        var invTimer = 0;
+        new MutationObserver(function () {
+          if (invTimer) return;
+          invTimer = setTimeout(function () { invTimer = 0; applyInvFilter(); }, 80);
+        }).observe(invEl, { childList: true, subtree: true });
       }
     }
   }

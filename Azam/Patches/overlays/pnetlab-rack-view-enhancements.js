@@ -23,14 +23,16 @@
 
   function labScopeSuffix() {
     try {
+      var qs = new URLSearchParams(location.search || '');
+      var urlLab = qs.get('lab') || qs.get('session') || qs.get('id') || '';
       var st = window.PNQStore && window.PNQStore.state;
-      var raw = (st && (st.labId || st.id || st.path)) || window.LAB || '';
+      var raw = (st && (st.labId || st.id || st.path)) || window.LAB || urlLab || '';
       if (!raw) {
         var nodes = (st && st.nodes) || window.nodes || {};
         var first = Object.values(nodes)[0];
         if (first && first.session) raw = 's_' + first.session;
       }
-      if (!raw) raw = location.pathname + location.search;
+      if (!raw) raw = location.pathname;
       var clean = String(raw).replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 64);
       return clean || 'default';
     } catch (_) {

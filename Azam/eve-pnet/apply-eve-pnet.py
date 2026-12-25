@@ -267,7 +267,7 @@ def apply_all(args):
         ("bin/pnet-extctl", "/usr/local/sbin/pnet-extctl", 0o755),
         ("overlays/eve-pnet-qemu-mac-hook", "/usr/local/sbin/eve-pnet-qemu-mac-hook", 0o755),
         ("system/eve-pnet-selfheal", "/usr/local/sbin/eve-pnet-selfheal", 0o755),
-        ("system/99-eve-pnet-patches", "/etc/apt/apt.conf.d/99-eve-pnet-patches", 0o644),
+        ("system/99-eve-pnet-patches", "/etc/apt/apt.conf.d/99-zz-eve-pnet-patches", 0o644),
         ("services/eve-pnet-postupgrade.path", "/etc/systemd/system/eve-pnet-postupgrade.path", 0o644),
         ("services/eve-pnet-postupgrade.service", "/etc/systemd/system/eve-pnet-postupgrade.service", 0o644),
     ]:
@@ -420,7 +420,7 @@ def check_state(args):
     root = os.path.abspath(args.root) if args.root != "/" else "/"
     failures = []
     for p in ("/usr/local/sbin/pnet-extctl", "/usr/local/sbin/eve-pnet-qemu-mac-hook",
-              "/etc/apt/apt.conf.d/99-eve-pnet-patches", "/etc/systemd/system/eve-pnet-postupgrade.path"):
+              "/etc/apt/apt.conf.d/99-zz-eve-pnet-patches", "/etc/systemd/system/eve-pnet-postupgrade.path"):
         if not os.path.isfile(pjoin(root, p)):
             failures.append(f"missing {p}")
     is_sat = os.path.isfile(pjoin(root, "/etc/eve-pnet/satellite.mode")) or args.satellite or is_satellite_role(root)
@@ -507,6 +507,7 @@ def rollback_all(args):
         "/usr/local/sbin/eve-pnet-qemu-mac-hook",
         "/usr/local/sbin/eve-pnet-selfheal",
         "/usr/local/bin/dc",
+        "/etc/apt/apt.conf.d/99-zz-eve-pnet-patches",
         "/etc/apt/apt.conf.d/99-eve-pnet-patches",
         "/etc/default/eve-pnet",
         "/etc/eve-pnet/satellite.mode",

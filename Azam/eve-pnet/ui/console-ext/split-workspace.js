@@ -87,6 +87,8 @@ function ensureStageWrapper(panesHost) {
   return { stage, main };
 }
 
+let splitMountTries = 0;
+
 export function initSplitWorkspace() {
   if (splitInitialized) return;
   splitInitialized = true;
@@ -94,7 +96,9 @@ export function initSplitWorkspace() {
   const root = document.querySelector('.ctabs') || document.body;
   const panesHost = document.querySelector('.ctabs-panes');
   if (!panesHost) {
-    setTimeout(() => { splitInitialized = false; initSplitWorkspace(); }, 400);
+    if (++splitMountTries < 30) {
+      setTimeout(() => { splitInitialized = false; initSplitWorkspace(); }, 400);
+    }
     return;
   }
 
@@ -453,6 +457,22 @@ export function applySplitLayout(mode, panesHost) {
     if (allPanes[i]) {
       allPanes[i].style.display = '';
       body.appendChild(allPanes[i]);
+      if (allPanes[i].dataset.epCapture) {
+        const ubtn = document.createElement('button');
+        ubtn.className = 'ep-pane-btn ep-undock-cap';
+        ubtn.textContent = '×';
+        ubtn.title = 'Undock capture pane';
+        ubtn.onclick = (ev) => {
+          ev.stopPropagation();
+          body.querySelectorAll('.ctab-pane').forEach((p) => {
+            if (p.dataset.epCapture) p.remove();
+            else { p.style.display = 'none'; panesHost.appendChild(p); }
+          });
+          ubtn.remove();
+          updateCellHeaderMeta(cell, `Pane ${Number(cell.dataset.cellIdx || 0) + 1}`);
+        };
+        acts.appendChild(ubtn);
+      }
       const paneTitle = allPanes[i].dataset.epLabel
         || (allPanes[i].dataset.epCapture ? 'pnet-capture · eth0' : '')
         || (tabBtns[i] && tabBtns[i].textContent)
@@ -462,7 +482,10 @@ export function applySplitLayout(mode, panesHost) {
     cells.push(cell);
   }
   for (let j = cellCount; j < allPanes.length; j++) {
-    if (allPanes[j]) panesHost.appendChild(allPanes[j]);
+    if (allPanes[j]) {
+      if (allPanes[j].dataset.epCapture) allPanes[j].remove();
+      else panesHost.appendChild(allPanes[j]);
+    }
   }
 
   // Place cells + resizable CSS grid gutters cleanly

@@ -59,10 +59,11 @@ export function initSmartConsole() {
     }
   }).catch(() => {});
 
+  let mountTries = 0;
   const tryMount = () => {
     const toolbar = document.getElementById('ep-split-toolbar');
     if (!toolbar) {
-      setTimeout(tryMount, 350);
+      if (++mountTries < 30) setTimeout(tryMount, 350);
       return;
     }
     const buttons = [

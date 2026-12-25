@@ -690,6 +690,9 @@ export function initLinkHoverHUD() {
     } else if (live?.local_ip) {
       ip = live.local_ip;
       freshness = 'live';
+    } else if (live?.peer_ip) {
+      ip = `peer ${live.peer_ip}`;
+      freshness = 'live';
     } else if (status === 0) {
       ipStateLabel = 'stopped';
     } else if (parsed?.po) {

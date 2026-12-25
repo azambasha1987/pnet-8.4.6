@@ -760,8 +760,11 @@
 
     enhanceFilterRows(panel);
     if (typeof MutationObserver !== 'undefined') {
-      new MutationObserver(function () { enhanceFilterRows(panel); })
-        .observe(panel.querySelector('.pnq-nw-body') || panel, { childList: true });
+      var nwRowTimer = 0;
+      new MutationObserver(function () {
+        if (nwRowTimer) return;
+        nwRowTimer = setTimeout(function () { nwRowTimer = 0; enhanceFilterRows(panel); }, 60);
+      }).observe(panel.querySelector('.pnq-nw-body') || panel, { childList: true });
     }
   }
 

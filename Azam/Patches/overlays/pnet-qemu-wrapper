@@ -177,7 +177,7 @@ _classify_token_identity() {
             ;;
     esac
     case "$tl" in
-        *ise-*|*/ise*|/ise.y*ml)
+        *ise-*|*/ise*)
             IS_ISE=1
             VIRTIO_NET_OPTIN=1
             ;;
@@ -204,7 +204,7 @@ _classify_token_identity() {
         *arubacx*|*dellos10*|*vqfxpfe*|*xrv9k*)
             SKIP_VIRTIO_NET=1
             ;;
-        *c8000v*|*c8000vcm*|*catc8k*|*catalyst8000v*|*cat8000v*)
+        *c8000v*|*catc8k*|*catalyst8000v*|*cat8000v*)
             IS_SDWAN=1
             IS_CAT8K=1
             IS_VMXNET3_VIRTIO=1

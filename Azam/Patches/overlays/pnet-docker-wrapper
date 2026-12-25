@@ -5,7 +5,7 @@
 
 set -euo pipefail
 
-SELF_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+SELF_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 SELF_NAME="$(basename -- "$0")"
 
 if [ "${_PNET_DOCKER_WRAPPED:-0}" = "1" ]; then

@@ -101,7 +101,9 @@ def patch_lab_shell(root="/", dry_run=False, check_mode=False):
 
         m = norm_re.search(txt)
         if not m:
-            log(f"{os.path.basename(bpath)}: ECMP Me() pattern not matched (upstream already changed or unsupported).", "INFO")
+            log(f"{os.path.basename(bpath)}: ECMP Me() pattern not matched (upstream already changed or unsupported).", "WARN" if check_mode else "INFO")
+            if check_mode:
+                all_ok = False
             continue
 
         if check_mode or dry_run:

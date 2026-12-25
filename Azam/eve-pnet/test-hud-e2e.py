@@ -10,8 +10,6 @@ Modes:
 
 import argparse
 import base64
-import functools
-import hashlib
 import http.server
 import json
 import os
@@ -20,7 +18,6 @@ import socket
 import socketserver
 import struct
 import subprocess
-import sys
 import tempfile
 import threading
 import time

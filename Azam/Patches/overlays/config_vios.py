@@ -360,7 +360,7 @@ if __name__ == "__main__":
     # Getting parameters from command line
     try:
         opts, args = getopt.getopt(sys.argv[1:], 'a:p:t:f:', ['action=', 'port=', 'timeout=', 'file='])
-    except getopt.GetoptError as e:
+    except getopt.GetoptError:
         usage()
         sys.exit(3)
 

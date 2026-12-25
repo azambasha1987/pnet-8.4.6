@@ -1,7 +1,6 @@
-import os, sys
+import os
 import docx
 from docx.shared import Inches, Pt, RGBColor
-from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
@@ -655,7 +654,7 @@ systemctl is-active pnet-azam-postupgrade.path pnet-extd.service
 
     add_heading_2(doc, "6.2 Solution 1 Components & Verification")
     add_bullet(doc, "Staging bundles at /usr/local/lib/pnet-azam-patches/ (dispatcher /usr/local/sbin/pnet-azam-selfheal), /usr/local/lib/pnet-azam-customization/, and /usr/local/lib/eve-pnet/ (/usr/local/sbin/eve-pnet-selfheal).", bold_prefix="1. Dispatchers & Stages: ")
-    add_bullet(doc, "Triggers via /etc/apt/apt.conf.d/99-pnetlab-azam-patches, 99-azam-customization-skins, 99-eve-pnet-patches (DPkg::Post-Invoke) and pnet-azam-postupgrade.path (watching pnetlab-go*.list, lvm2*.list, apport.list, qemu-system-x86*.list) / eve-pnet-postupgrade.path (watching pnetlab-go*.list).", bold_prefix="2. APT + Systemd Triggers: ")
+    add_bullet(doc, "Triggers via /etc/apt/apt.conf.d/99-pnetlab-azam-patches, 99-azam-customization-skins, 99-zz-eve-pnet-patches (DPkg::Post-Invoke) and pnet-azam-postupgrade.path (watching pnetlab-go*.list, lvm2*.list, apport.list, qemu-system-x86*.list) / eve-pnet-postupgrade.path (watching pnetlab-go*.list).", bold_prefix="2. APT + Systemd Triggers: ")
     add_bullet(doc, "When pnetlab-go changes version, stale .orig / .backup-* files are purged automatically before re-applying binary/UI patches, Studio skins (preserving /etc/pnetlab/azam-skin.conf), and role-aware eve-pnet overlays (detecting /etc/pnetlab/role.conf).", bold_prefix="3. Version-Safe Rollback Hygiene: ")
     add_code_block(doc,
 r"""# Inspect Solution 1 self-healing state and recent runs

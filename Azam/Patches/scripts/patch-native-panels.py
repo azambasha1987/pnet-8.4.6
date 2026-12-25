@@ -385,7 +385,36 @@ def patch_captures_ui(root="/", dry_run=False, check_mode=False):
             _atomic_write_text(cap_js, src.replace(anchor, v2_snip + "\n" + anchor, 1))
             log("Patched captures-init.js with Download PCAP V2 boot-retry handler.", "APPLIED")
     else:
-        log("captures-init.js already contains CAPTURES-ENH V2 upgrade.", "FIXED")
+        upgraded = src
+        if "var _syncBusy = false;" not in upgraded and "  function syncCtrl() {" in upgraded:
+            upgraded = re.sub(
+                r"  function syncCtrl\(\) \{\n([\s\S]*?)    if \(tabsEl\.lastElementChild !== ctrlWrap\) tabsEl\.appendChild\(ctrlWrap\);\n  \}",
+                "  var _syncBusy = false;\n  function syncCtrl() {\n    if (_syncBusy) return;\n    _syncBusy = true;\n    try {\n\\1      if (tabsEl.lastElementChild !== ctrlWrap && tabsEl.children.length > 0) tabsEl.appendChild(ctrlWrap);\n    } finally {\n      _syncBusy = false;\n    }\n  }",
+                upgraded,
+                count=1,
+            )
+        if "var wantKey = activeKey;" not in upgraded and "      dlBtn.textContent = 'Starting...';\n      var attempts = 0;" in upgraded:
+            upgraded = upgraded.replace(
+                "      dlBtn.textContent = 'Starting...';\n      var attempts = 0;",
+                "      dlBtn.textContent = 'Starting...';\n      var wantKey = activeKey;\n      var attempts = 0;",
+                1,
+            ).replace(
+                "        var t2 = tabsEl.querySelector('.cap-tab.active');\n        var k2 = null;\n        caps.forEach(function (cc, kk) { if (cc.tab === t2) k2 = kk; });",
+                "        var k2 = wantKey;",
+                1,
+            )
+        if upgraded != src:
+            if check_mode:
+                log("captures-init.js missing Round 4 wantKey/_syncBusy hardening (--check failed).", "WARN")
+                all_ok = False
+            elif dry_run:
+                log("Would upgrade captures-init.js with wantKey capture and _syncBusy guard.", "INFO")
+            else:
+                _backup(cap_js)
+                _atomic_write_text(cap_js, upgraded)
+                log("Upgraded captures-init.js with wantKey capture and _syncBusy guard.", "APPLIED")
+        else:
+            log("captures-init.js already contains CAPTURES-ENH V2 upgrade.", "FIXED")
 
     if os.path.isfile(cap_html):
         html = open(cap_html, "r", encoding="utf-8", errors="replace").read()

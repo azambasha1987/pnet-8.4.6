@@ -45,7 +45,7 @@ if [ "$MEM_TOTAL_MB" -gt 65536 ]; then
 fi
 
 # Support systemd-zram-generator if active/installed cleanly
-if systemctl list-unit-files 'systemd-zram-setup@*' --no-legend 2>/dev/null | grep -q 'systemd-zram-setup@'; then
+if grep -q 'systemd-zram-setup@' < <(systemctl list-unit-files 'systemd-zram-setup@*' --no-legend 2>/dev/null); then
     GEN_CONF="/etc/systemd/zram-generator.conf"
     MAX_MB=$((MEM_TOTAL_MB / 2))
     [ "$MAX_MB" -gt 32768 ] && MAX_MB=32768
@@ -104,7 +104,7 @@ if ! command -v zramswap >/dev/null 2>&1; then
 fi
 
 if ! command -v zramswap >/dev/null 2>&1; then
-    if swapon --show=NAME --noheadings 2>/dev/null | grep -q 'zram'; then
+    if grep -q 'zram' < <(swapon --show=NAME --noheadings 2>/dev/null); then
         echo "[+] External ZRAM swap device already active."
         exit 0
     fi
@@ -171,7 +171,7 @@ elif ! systemctl is-active --quiet zramswap 2>/dev/null; then
     systemctl start zramswap
 fi
 
-if swapon --show=NAME --noheadings 2>/dev/null | grep -q 'zram'; then
+if grep -q 'zram' < <(swapon --show=NAME --noheadings 2>/dev/null); then
     echo "[+] ZRAM in-memory swap tier active (${ZRAM_PCT}% RAM, ${COMP_ALGO} compression)."
 else
     echo "[WARN] zramswap configured, but no active zram swap device reported by swapon." >&2

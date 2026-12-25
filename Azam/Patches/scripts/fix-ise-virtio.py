@@ -261,7 +261,7 @@ def _discover_present_virtio_mods(root_mnt, kver):
     if not os.path.isdir(mod_root):
         return []
     present = set()
-    for rr, _, fns in os.walk(mod_root):
+    for _rr, _, fns in os.walk(mod_root):
         for fn in fns:
             for d in DESIRED_DRIVERS:
                 if fn.startswith(f"{d}.ko"):

@@ -60,7 +60,7 @@ eve-pnet/
 │   ├── eve-pnet-postupgrade.path          # TriggerLimitIntervalSec=0 watching pnetlab-go*/pnetlab-qemu* dpkg lists
 │   └── eve-pnet-postupgrade.service       # Ordered After=pnet-azam-postupgrade.service (reconciles :443, QEMU symlinks, DinD signature)
 └── system/                                # APT hook & self-heal helper
-    ├── 99-eve-pnet-patches
+    ├── 99-eve-pnet-patches  (deployed as /etc/apt/apt.conf.d/99-zz-eve-pnet-patches)
     └── eve-pnet-selfheal
 ```
 

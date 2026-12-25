@@ -41,7 +41,7 @@ C:\Users\azamb\Desktop\Tests\
 │   ├── {chrome,firefox}_04_split_diff_selectors_and_changes_only.png
 │   ├── {chrome,firefox}_05_broadcast_input_and_custom_triggers_delete.png
 │   └── {chrome,firefox}_06_vnc_paste_and_capture_dock.png
-├── 06-Config-Sets\
+├── 06-Native-Config-Sets\  (retired custom overlay — native 8.4.6 feature)
 │   ├── {chrome,firefox}_01_list_save_and_node_filter.png
 │   ├── {chrome,firefox}_02_diff_vs_running_plus_minus.png
 │   ├── {chrome,firefox}_03_timeout_apply_rename_and_live_push.png
@@ -58,11 +58,10 @@ C:\Users\azamb\Desktop\Tests\
 │   ├── {chrome,firefox}_01_tap_selector_presets_and_attach.png
 │   ├── {chrome,firefox}_02_live_packets_pps_drops.png
 │   └── {chrome,firefox}_03_stop_single_and_stop_all.png
-├── 10-Admin-Docker-IPv6-Subnets-Policy\
+├── 10-Admin-Docker-Subnets-Policy\  (IPv6 mgmt retired onto native 8.4.6 feature)
 │   ├── {chrome,firefox}_01_docker_commit_sync_export.png
-│   ├── {chrome,firefox}_02_ipv6_mgmt_live_banner.png
-│   ├── {chrome,firefox}_03_internal_subnets_collision_scan.png
-│   └── {chrome,firefox}_04_forced_console_policy.png
+│   ├── {chrome,firefox}_02_internal_subnets_collision_scan.png
+│   └── {chrome,firefox}_03_forced_console_policy.png
 ├── 11-Topology-Overlays\
 │   ├── {chrome,firefox}_01_ospf_spf_tree_and_ecmp_canvas.png
 │   ├── {chrome,firefox}_02_bgp_prefix_picker_filter_and_chips.png

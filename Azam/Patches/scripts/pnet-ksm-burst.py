@@ -223,7 +223,6 @@ def main():
     burst_active = False
     zero_streak = 0
     heavy_mode = has_slow_heavy_appliance()
-    last_shared_check = time.time()
     last_shared_pages = read_pages_sharing()
     plateau_streak = 0
     burst_start_mono = time.monotonic()

@@ -8,13 +8,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IS_DRYRUN=0
 IS_CHECK=0
 NO_APT=0
-HOST_ONLY=0
 for arg in "$@"; do
     case "$arg" in
         --dry-run)   IS_DRYRUN=1 ;;
         --check)     IS_CHECK=1; IS_DRYRUN=1 ;;
         --no-apt)    NO_APT=1 ;;
-        --host-only) HOST_ONLY=1 ;;
+        --host-only) ;;
     esac
 done
 
@@ -243,7 +242,7 @@ if [ -f /etc/udev/rules.d/80-ifupdown.rules ] && grep -q 'TEST=="/usr/lib/udev/i
 fi
 if command -v pnetlab-host-tune >/dev/null 2>&1; then
     HT_PLAN="$(pnetlab-host-tune plan 2>&1 || true)"
-    if printf '%s\n' "$HT_PLAN" | grep -q 'changed outside host-tune'; then
+    if grep -q 'changed outside host-tune' <<< "$HT_PLAN"; then
         NEED_HOSTTUNE_REPAIR=1
     fi
     if [ "$NEED_HOSTTUNE_REPAIR" -eq 1 ]; then
@@ -265,14 +264,14 @@ for _eve_rule in /etc/udev/rules.d/70-eve-nicorder-net.rules /etc/udev/rules.d/7
     _need_eve_fix=0
     if [ -e "$_eve_rule" ]; then
         _need_eve_fix=1
-    elif ! dpkg-divert --list "$_eve_rule" 2>/dev/null | grep -qF "$_eve_divert"; then
+    elif ! grep -qF "$_eve_divert" < <(dpkg-divert --list "$_eve_rule" 2>/dev/null); then
         _need_eve_fix=1
     fi
     if [ "$_need_eve_fix" -eq 1 ]; then
         if [ "$IS_DRYRUN" -eq 1 ]; then
             log_drift "Legacy udev rule $_eve_rule not cleanly removed/diverted"
         else
-            if ! dpkg-divert --list "$_eve_rule" 2>/dev/null | grep -qF "$_eve_divert"; then
+            if ! grep -qF "$_eve_divert" < <(dpkg-divert --list "$_eve_rule" 2>/dev/null); then
                 dpkg-divert --local --add --rename --divert "$_eve_divert" "$_eve_rule" >/dev/null 2>&1 || true
             fi
             if [ -e "$_eve_rule" ]; then
@@ -329,7 +328,7 @@ if command -v lsinitramfs >/dev/null 2>&1 && [ -d /boot ]; then
         [ -f "$img" ] || continue
         _kver="$(basename "$img" | sed 's/^initrd\.img-//')"
         [ -d "/lib/modules/$_kver" ] || continue
-        if lsinitramfs "$img" 2>/dev/null | grep -qE '70-eve-nicorder-net\.rules|70-eve-primary-net\.rules|80-ifupdown\.rules|systemd-networkd-resolve-hook\.socket|parse-copymods\.sh'; then
+        if grep -qE '70-eve-nicorder-net\.rules|70-eve-primary-net\.rules|80-ifupdown\.rules|systemd-networkd-resolve-hook\.socket|parse-copymods\.sh' < <(lsinitramfs "$img" 2>/dev/null); then
             if [ "$IS_DRYRUN" -eq 1 ]; then
                 log_drift "Initramfs $img contains forbidden udev/networkd/copymods artifacts"
             else
@@ -531,7 +530,7 @@ if [ "$OVF_EXISTS" -eq 1 ] && [ -f "$SCRIPT_DIR/system/pnet-post-ovfstartup.sh" 
         SYSTEMD_RELOAD=1
     fi
     if command -v ebtables >/dev/null 2>&1; then
-        if [ "$_POST_OVF_CHANGED" -eq 1 ] || ! ebtables -t filter -L PNETLAB-GW-GUARD >/dev/null 2>&1 || ! ebtables -t filter -L FORWARD 2>/dev/null | grep -q 'PNETLAB-GW-GUARD'; then
+        if [ "$_POST_OVF_CHANGED" -eq 1 ] || ! ebtables -t filter -L PNETLAB-GW-GUARD >/dev/null 2>&1 || ! grep -q 'PNETLAB-GW-GUARD' < <(ebtables -t filter -L FORWARD 2>/dev/null); then
             if [ "$IS_DRYRUN" -eq 1 ]; then
                 log_drift "ebtables PNETLAB-GW-GUARD filter inactive or post-ovfstartup pending"
             else
@@ -577,7 +576,7 @@ for _qarch in x86_64 i386; do
     if [ ! -e "$_qbin" ] && [ ! -e "$_qreal" ]; then
         continue
     fi
-    if ! dpkg-divert --list "$_qbin" 2>/dev/null | grep -qF "$_qreal"; then
+    if ! grep -qF "$_qreal" < <(dpkg-divert --list "$_qbin" 2>/dev/null); then
         if [ "$IS_DRYRUN" -eq 1 ]; then
             log_drift "$_qbin is not diverted to $_qreal"
         else
@@ -633,7 +632,7 @@ sync_file "$SCRIPT_DIR/overlays/pnet-docker-wrapper" /usr/local/bin/pnet-docker-
 _dbin="/usr/bin/docker"
 _dreal="/usr/bin/docker.real"
 if [ -e "$_dbin" ] || [ -e "$_dreal" ]; then
-    if ! dpkg-divert --list "$_dbin" 2>/dev/null | grep -qF "$_dreal"; then
+    if ! grep -qF "$_dreal" < <(dpkg-divert --list "$_dbin" 2>/dev/null); then
         if [ "$IS_DRYRUN" -eq 1 ]; then
             log_drift "$_dbin is not diverted to $_dreal"
         else
@@ -661,7 +660,7 @@ sync_file "$SCRIPT_DIR/overlays/pnet-nsenter-wrapper" /usr/local/bin/pnet-nsente
 _nbin="/usr/bin/nsenter"
 _nreal="/usr/bin/nsenter.real"
 if [ -e "$_nbin" ] || [ -e "$_nreal" ]; then
-    if ! dpkg-divert --list "$_nbin" 2>/dev/null | grep -qF "$_nreal"; then
+    if ! grep -qF "$_nreal" < <(dpkg-divert --list "$_nbin" 2>/dev/null); then
         if [ "$IS_DRYRUN" -eq 1 ]; then
             log_drift "$_nbin is not diverted to $_nreal"
         else

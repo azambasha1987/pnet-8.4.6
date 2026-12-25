@@ -544,6 +544,13 @@ def main(action, filename, port):
         print(type(e))  # the exception instance
         print(e.args)   # arguments stored in .args
         print(e)        # __str__ allows args to be printed directly,
+        if filename:
+            _lk = '%s/.lock' % (os.path.dirname(filename))
+            if os.path.exists(_lk):
+                try:
+                    os.remove(_lk)
+                except OSError:
+                    pass
         if handler is not None:
             node_quit(handler)
         sys.exit(1)
@@ -556,7 +563,7 @@ if __name__ == "__main__":
     # Getting parameters from command line
     try:
         opts, args = getopt.getopt(sys.argv[1:], 'a:p:t:f:', ['action=', 'port=', 'timeout=', 'file='])
-    except getopt.GetoptError as e:
+    except getopt.GetoptError:
         usage()
         sys.exit(3)
 

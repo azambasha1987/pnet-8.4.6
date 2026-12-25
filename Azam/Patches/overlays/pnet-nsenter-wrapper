@@ -9,7 +9,7 @@
 
 set -eu
 
-SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+SELF_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 SELF_NAME=$(basename -- "$0")
 
 if [ "${_PNET_NSENTER_WRAPPED:-0}" = "1" ]; then
@@ -105,7 +105,6 @@ fi
 
 # Fix 2 first: Minimal container missing `ip` when nsenter enters mount + net namespace (`-m -n`).
 # Rebuilds argv strictly before CMD_IDX/`--`, stripping `m` from single or combined short flags.
-USE_STRIPPED=0
 if [ -n "$TARGET_PID" ] && [ "$HAS_MOUNT" -eq 1 ] && [ "$HAS_NET" -eq 1 ]; then
     _STRIP_MNT=0
     case "$(basename -- "$CMD_BIN" 2>/dev/null || echo "$CMD_BIN")" in
@@ -114,12 +113,11 @@ if [ -n "$TARGET_PID" ] && [ "$HAS_MOUNT" -eq 1 ] && [ "$HAS_NET" -eq 1 ]; then
             ;;
         sh|bash)
             case "$CMD_STR" in
-                ip|ip\ *|*" ip "*|*"/sbin/ip"*|*"/usr/sbin/ip"*|*"&&ip "*|*";ip "*|*"|ip "*) _STRIP_MNT=1 ;;
+                ip|ip\ *|*" ip "*|*"/sbin/ip"*|*"&&ip "*|*";ip "*|*"|ip "*) _STRIP_MNT=1 ;;
             esac
             ;;
     esac
     if [ "$_STRIP_MNT" -eq 1 ] && [ -d "/proc/$TARGET_PID/root" ] && [ ! -x "/proc/$TARGET_PID/root/sbin/ip" ] && [ ! -x "/proc/$TARGET_PID/root/usr/sbin/ip" ]; then
-        USE_STRIPPED=1
         TOTAL=$#
         I=0
         IN_CMD=0

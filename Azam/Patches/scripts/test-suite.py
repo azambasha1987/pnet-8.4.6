@@ -1353,7 +1353,7 @@ def test_opt21_wlc_and_ap_optimization():
     pu_raw = open(path_unit, "r", encoding="utf-8", errors="ignore").read()
     su_raw = open(svc_unit, "r", encoding="utf-8", errors="ignore").read()
     if "TriggerLimitIntervalSec=0" not in pu_raw or "sleep 15" not in su_raw:
-        return False, f"Sanitizer debounce units missing TriggerLimitIntervalSec=0 / sleep 15"
+        return False, "Sanitizer debounce units missing TriggerLimitIntervalSec=0 / sleep 15"
 
     ksm_raw = open("/usr/local/sbin/pnet-ksm-burst.py", "r", encoding="utf-8", errors="ignore").read()
     if '"c9800cl"' not in ksm_raw or '"cvap"' not in ksm_raw or '"cwificlient"' not in ksm_raw:
@@ -1476,7 +1476,7 @@ def test_opt21_wlc_and_ap_optimization():
             if res_c9k.returncode != 0:
                 return False, f"config_cat9kv.py Day-0 put failed (rc={res_c9k.returncode}): {res_c9k.stdout} {res_c9k.stderr} lines={received_lines}"
             if os.path.exists(lk_p) or not os.path.exists(os.path.join(cdir, ".configured")):
-                return False, f"config_cat9kv.py failed to clear .lock / create .configured"
+                return False, "config_cat9kv.py failed to clear .lock / create .configured"
             if "0" not in received_lines or "no switchport" not in received_lines or "ip address 192.168.1.214 255.255.255.0" not in received_lines:
                 return False, f"config_cat9kv.py did not push expected selection/interface lines: {received_lines}"
     finally:

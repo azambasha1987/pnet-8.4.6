@@ -20,7 +20,7 @@
 # @link http://www.eve-ng.net/
 # @version 20181203
 
-import getopt, multiprocessing, os, pexpect, re, stat, sys, time
+import getopt, multiprocessing, os, pexpect, re, sys, time
 
 username = 'eveconfigscraper'
 password = 'eveconfigscraper'
@@ -417,6 +417,13 @@ def main(action, filename, port):
         print(type(e))
         print(e.args)
         print(e)
+        if filename:
+            _lk = '%s/.lock' % (os.path.dirname(filename))
+            if os.path.exists(_lk):
+                try:
+                    os.remove(_lk)
+                except OSError:
+                    pass
         if handler is not None:
             node_quit(handler)
         sys.exit(1)
@@ -428,7 +435,7 @@ if __name__ == "__main__":
 
     try:
         opts, args = getopt.getopt(sys.argv[1:], 'a:p:t:f:', ['action=', 'port=', 'timeout=', 'file='])
-    except getopt.GetoptError as e:
+    except getopt.GetoptError:
         usage()
         sys.exit(3)
 

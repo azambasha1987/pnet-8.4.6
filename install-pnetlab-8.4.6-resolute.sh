@@ -324,7 +324,9 @@ web_front_sites() { # the enabled site/conf directories of the earlier front
 }
 
 earlier_front_present() { # 0 when an earlier release's front proxies to webd
-    grep -RIqs -E '^[[:space:]]*[^#[:space:]].*127\.0\.0\.1:8024' $(web_front_sites)
+    local _dirs=()
+    mapfile -t _dirs < <(web_front_sites)
+    grep -RIqs -E '^[[:space:]]*[^#[:space:]].*127\.0\.0\.1:8024' "${_dirs[@]}"
 }
 
 web_port_holders() { # the process names listening on TCP 80 or 443, one per line
@@ -355,7 +357,9 @@ web_ports_preflight() {
 }
 
 web_front_certificates() { # every certificate file the earlier front's enabled config names
-    grep -RIhs -E '^[[:space:]]*SSLCertificateFile[[:space:]]' $(web_front_sites) \
+    local _dirs=()
+    mapfile -t _dirs < <(web_front_sites)
+    grep -RIhs -E '^[[:space:]]*SSLCertificateFile[[:space:]]' "${_dirs[@]}" \
         | awk '{print $2}' | tr -d '"' | sort -u || true
 }
 
@@ -427,8 +431,8 @@ web_front_handover() {
 webd_holds_web_ports() { # 0 when webd's socket is up and nothing else listens on 80 or 443
     local others
     systemctl is-active --quiet pnetlab-webd.socket || return 1
-    ss -ltnH 'sport = :443' | grep -q . || return 1
-    ss -ltnH 'sport = :80' | grep -q . || return 1
+    grep -q . < <(ss -ltnH 'sport = :443') || return 1
+    grep -q . < <(ss -ltnH 'sport = :80') || return 1
     others=$(web_port_holders | grep -v -e '^"pnetlab-webd",' -e '^"systemd",pid=1$' || true)
     [ -z "$others" ]
 }
@@ -442,7 +446,7 @@ verify_bundle() (
     fail() { printf 'bundle check failed: %s\n' "$*"; exit 1; }
     [ -f "$sums" ] && [ ! -L "$sums" ] || fail "SHA256SUMS is missing from $SCRIPT_DIR"
     ! grep -Evq '^[0-9a-f]{64}  [^[:space:]/][^[:space:]]*$' "$sums" || fail "SHA256SUMS has a malformed line"
-    ! awk '{print $2}' "$sums" | grep -Eq '(^|/)[.][.]?(/|$)' || fail "SHA256SUMS names a path outside the bundle"
+    ! grep -Eq '(^|/)[.][.]?(/|$)' < <(awk '{print $2}' "$sums") || fail "SHA256SUMS names a path outside the bundle"
     odd="$(cd "$SCRIPT_DIR" && find . -mindepth 1 -not -path './.git' -not -path './.git/*' -not -path './Azam' -not -path './Azam/*' ! -type f ! -type d -printf '%P\n' | head -n 1)"
     [ -z "$odd" ] || fail "$odd is not a regular file"
     listed="$(awk '{print $2}' "$sums")"
@@ -460,16 +464,16 @@ verify_bundle() (
         exit 0
     fi
     [ -f "$sig" ] && [ ! -L "$sig" ] || fail "SHA256SUMS.sig is not a regular file"
-    ! head -c 64 "$sig" | grep -q -- '-----BEGIN' || fail "SHA256SUMS.sig is armored; a binary detached signature is required"
+    ! grep -q -- '-----BEGIN' < <(head -c 64 "$sig") || fail "SHA256SUMS.sig is armored; a binary detached signature is required"
     command -v gpgv >/dev/null 2>&1 || fail "gpgv is required to check the bundle signature (apt-get install gpgv)"
     [ -f "$SCRIPT_DIR/pnetlab-release-key.gpg" ] || fail "pnetlab-release-key.gpg is missing from $SCRIPT_DIR"
     home="$(mktemp -d)"
     status="$(GNUPGHOME="$home" gpgv --status-fd 1 --keyring "$SCRIPT_DIR/pnetlab-release-key.gpg" "$sig" "$sums" 2>/dev/null)"; rc=$?
     rm -rf -- "$home"
     [ "$rc" -eq 0 ] || fail "SHA256SUMS.sig is not a valid signature by the release key"
-    ! printf '%s\n' "$status" | grep -Eq '^\[GNUPG:\] (BADSIG|ERRSIG|EXPKEYSIG|REVKEYSIG|TRUST_NEVER|PLAINTEXT)' \
+    ! grep -Eq '^\[GNUPG:\] (BADSIG|ERRSIG|EXPKEYSIG|REVKEYSIG|TRUST_NEVER|PLAINTEXT)' <<< "$status" \
         || fail "SHA256SUMS.sig is bad, expired, revoked or carries its own content"
-    printf '%s\n' "$status" | grep -q '^\[GNUPG:\] GOODSIG ' || fail "SHA256SUMS.sig has no good signature"
+    grep -q '^\[GNUPG:\] GOODSIG ' <<< "$status" || fail "SHA256SUMS.sig has no good signature"
     valid="$(printf '%s\n' "$status" | awk '$1=="[GNUPG:]" && $2=="VALIDSIG"{print $NF}')"
     [ "$(printf '%s\n' "$valid" | awk NF | wc -l)" -eq 1 ] || fail "SHA256SUMS.sig must carry exactly one valid signature"
     [ "$valid" = "$PNETLAB_RELEASE_KEY_FPR" ] || fail "SHA256SUMS.sig is signed by ${valid:-no key}, not the release key $PNETLAB_RELEASE_KEY_FPR"
@@ -490,7 +494,7 @@ update_hint() {
 # 0 for a fresh host or a first install that stopped part way.
 installed_host_check() {
     local ver
-    if dpkg-query -W -f='${Status}' pnetlab-go-workstation 2>/dev/null | grep -q ' installed$'; then
+    if grep -q ' installed$' < <(dpkg-query -W -f='${Status}' pnetlab-go-workstation 2>/dev/null); then
         echo "The PNetLab Workstation edition is installed on this host. This installer sets up a dedicated PNetLab host and does not run here; update the Workstation edition with its own installer."
         return 1
     fi
@@ -527,7 +531,7 @@ WORK_TMP="$(mktemp -d /tmp/pnetlab-install.XXXXXX)" || { WORK_TMP=; die "cannot 
 SPINNER_FLAG="$WORK_TMP/spinner"
 log "=== PNetLab Installer (26.04) ==="
 log "Log: $LOG ; bundle: $SCRIPT_DIR"
-lsb_release -r -s 2>/dev/null | grep -q '26.04' || \
+grep -q '26.04' < <(lsb_release -r -s 2>/dev/null) || \
     die "Requires Ubuntu 26.04. Detected: $(lsb_release -r -s 2>/dev/null || echo unknown)"
 [ -d "$DEBS_DIR" ]   || die "pnetlab-debs/ not found in $SCRIPT_DIR"
 [ -d "$GUAC_DIR" ]   || die "guac/ not found in $SCRIPT_DIR"
@@ -634,7 +638,7 @@ deps=() kept=() missing=()
 for name in "${BASE_DEPS[@]}"; do
     case " ${absent[*]} " in
         *" $name "*)
-            if dpkg-query -W -f='${db:Status-Status}\n' "$name" 2>/dev/null | grep -qx installed; then
+            if grep -qx installed < <(dpkg-query -W -f='${db:Status-Status}\n' "$name" 2>/dev/null); then
                 kept+=("$name")
             else
                 missing+=("$name")
@@ -921,8 +925,9 @@ pnetlab-host-tune apply >> "$LOG" 2>&1 \
 # Ensure cluster satellite utilities are available in system PATH
 if [ -f /opt/unetlab/scripts/pnet-satellite-join ]; then ln -sf /opt/unetlab/scripts/pnet-satellite-join /usr/local/sbin/pnet-satellite-join; fi
 
-apt-mark hold pnetlab-go pnetlab-go-docker \
-    $(dpkg-query -W -f='${Package}\n' 'linux-image-*pnetlab*' 'linux-headers-*pnetlab*' 2>/dev/null) \
+_hold_pkgs=(pnetlab-go pnetlab-go-docker)
+mapfile -t -O "${#_hold_pkgs[@]}" _hold_pkgs < <(dpkg-query -W -f='${Package}\n' 'linux-image-*pnetlab*' 'linux-headers-*pnetlab*' 2>/dev/null || true)
+apt-mark hold "${_hold_pkgs[@]}" \
     >> "$LOG" 2>&1 || warn "Some apt-mark holds failed"
 
 # ── [8/14] QEMU modern default = STOCK qemu (26.04) ─────────────────────────
@@ -1254,7 +1259,7 @@ GUAC_NEW=
 systemctl daemon-reload >> "$LOG" 2>&1 || true
 systemctl restart pnetlab-webd.service >> "$LOG" 2>&1 || warn "pnetlab-webd failed to restart (console lanes down)"
 sleep 1
-if ss -ltn 2>/dev/null | grep -q '127.0.0.1:8024'; then
+if grep -q '127.0.0.1:8024' < <(ss -ltn 2>/dev/null); then
     log "  pnetlab-webd listening on 127.0.0.1:8024 (labstate + console lanes)"
 else
     warn "pnetlab-webd is NOT listening on :8024 — check 'journalctl -u pnetlab-webd'"
@@ -1428,7 +1433,7 @@ if [ -n "${_DEF_DEV:-}" ]; then
         _CIDR=$(echo "$_ADDR_LINE" | awk '{print $4}')
         _DETECTED_IP="${_CIDR%/*}"
         _PREFIX="${_CIDR#*/}"
-        if echo "$_ADDR_LINE" | grep -qv "dynamic"; then
+        if grep -qv "dynamic" <<< "$_ADDR_LINE"; then
             _IS_STATIC=1
         fi
     fi
@@ -1691,7 +1696,7 @@ systemctl disable --now udisks2 >> "$LOG" 2>&1 || true
 # dpkg-divert (not rm/blank) keeps it disabled across any future systemd reinstall.
 # Reversible: dpkg-divert --rename --remove /usr/lib/systemd/profile.d/80-systemd-osc-context.sh
 _OSC=/usr/lib/systemd/profile.d/80-systemd-osc-context.sh
-if [ -e "$_OSC" ] && ! dpkg-divert --list "$_OSC" 2>/dev/null | grep -q .; then
+if [ -e "$_OSC" ] && ! grep -q . < <(dpkg-divert --list "$_OSC" 2>/dev/null); then
     log "Diverting systemd OSC 3008 context prompt emitter (garbles non-OSC-3008 terminals)..."
     dpkg-divert --quiet --rename --divert "${_OSC}.disabled" "$_OSC" >> "$LOG" 2>&1 \
         || warn "osc-context divert failed"
@@ -1813,7 +1818,7 @@ initrd_networkd_off() {
     [ "$n" -gt 0 ]
 }
 check() { local d="$1" c="$2" e="$3" r; r=$(eval "$c" 2>/dev/null || true)
-    echo "$r" | grep -q "$e" && log "  OK  $d" || warn "FAIL $d (got: ${r:0:60})"; }
+    grep -q "$e" <<< "$r" && log "  OK  $d" || warn "FAIL $d (got: ${r:0:60})"; }
 # Store is retired (item C6, store decommission): /store/ must be denied in
 # its entirety (no more /store/public/ exception) and /login/ (the engine-
 # native login) is the thing that must serve now.

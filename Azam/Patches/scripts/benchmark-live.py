@@ -309,7 +309,7 @@ def main():
                     and "-vga cirrus" not in cmd_str
                     and "-vga=std" not in cmd_str
                     and "-vga=cirrus" not in cmd_str
-                    and ("-nographic" in cmdline or ("-vga", "none") in zip(cmdline, cmdline[1:]) or "-vga=none" in cmdline)
+                    and ("-nographic" in cmdline or ("-vga", "none") in zip(cmdline, cmdline[1:], strict=False) or "-vga=none" in cmdline)
                 )
                 checks = {
                     "Headless Optimization (-nographic)": "-nographic" in cmdline,

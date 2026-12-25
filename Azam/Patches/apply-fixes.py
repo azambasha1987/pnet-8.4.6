@@ -1735,6 +1735,102 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
                 log(f"Installed systemd drop-in {dp_file}.", "APPLIED")
                 ok_count += 1
 
+    # 15i. config_ceos.py 2-segment 8.4.x Docker name & -i docker_id in config_get (Bug 39)
+    cfg_ceos_p = "/opt/unetlab/config_scripts/config_ceos.py"
+    if os.path.isfile(cfg_ceos_p):
+        cc_src = open(cfg_ceos_p, "r", encoding="utf-8", errors="replace").read()
+        old_cc_call = "rc = config_get(handler, filename, satellite_ip)"
+        old_cc_sig = "def config_get(handler, filename, satellite_ip=None):"
+        old_cc_body = "    docker_name = get_docker_name()"
+        if old_cc_call in cc_src and old_cc_sig in cc_src and "if docker_id:" not in cc_src:
+            if check_mode:
+                log("config_ceos.py config_get ignores -i docker_id / legacy 3-segment name (Bug 39 --check failed).", "WARN")
+                fail_count += 1
+            elif dry_run:
+                log("Would patch config_ceos.py for 8.4.x 2-segment Docker naming and -i docker_id (Dry Run).", "APPLIED")
+                ok_count += 1
+            else:
+                if not os.path.exists(cfg_ceos_p + ".orig"):
+                    shutil.copy2(cfg_ceos_p, cfg_ceos_p + ".orig")
+                cc_new = cc_src.replace(
+                    "    docker_name = f\"{uuid}-{lab_id}-{node_id}\"",
+                    "    if node_id.isdigit() and uuid.isdigit():\n"
+                    "        return f\"docker{node_id}\"\n"
+                    "    docker_name = f\"{uuid}-{lab_id}-{node_id}\"",
+                    1,
+                ).replace(
+                    old_cc_sig,
+                    "def config_get(handler, filename, satellite_ip=None, docker_id=None):",
+                    1,
+                ).replace(
+                    old_cc_body,
+                    "    docker_name = docker_id if docker_id else get_docker_name()",
+                    1,
+                ).replace(
+                    old_cc_call,
+                    "rc = config_get(handler, filename, satellite_ip, docker_id)",
+                    1,
+                )
+                try:
+                    compile(cc_new, cfg_ceos_p, "exec")
+                    _atomic_write_text(cfg_ceos_p, cc_new, 0o755)
+                    log("Patched config_ceos.py for 8.4.x docker<session> naming and -i docker_id.", "APPLIED")
+                    ok_count += 1
+                except SyntaxError:
+                    log("config_ceos.py patch failed compile check; skipped cleanly.", "WARN")
+                    fail_count += 1
+
+    # 15j. createjundisk.sh: checked nbd connect, partprobe/settle, and cleanup trap (Bug 44)
+    cjd_p = "/opt/unetlab/scripts/createjundisk.sh"
+    if os.path.isfile(cjd_p):
+        cjd_src = open(cjd_p, "r", encoding="utf-8", errors="replace").read()
+        if "trap cleanup EXIT" not in cjd_src and "qemu-nbd -f raw -c /dev/nbd${i} minidisk" in cjd_src:
+            if check_mode:
+                log("createjundisk.sh lacks nbd error check, partition wait, and cleanup trap (--check failed).", "WARN")
+                fail_count += 1
+            elif dry_run:
+                log("Would harden createjundisk.sh nbd loop and trap cleanup (Dry Run).", "APPLIED")
+                ok_count += 1
+            else:
+                if not os.path.exists(cjd_p + ".orig"):
+                    shutil.copy2(cjd_p, cjd_p + ".orig")
+                cjd_new = (
+                    "#!/bin/bash\n"
+                    "# Hardened by Azam/Patches: safe quoting, checked nbd attach, partprobe wait, EXIT trap\n"
+                    "set -euo pipefail\n"
+                    'NODE_DIR="${1:?usage: $0 <node_dir>}"\n'
+                    'cd -- "$NODE_DIR"\n'
+                    'NBD_DEV=""\n'
+                    'cleanup() {\n'
+                    '    if mountpoint -q disk 2>/dev/null; then umount disk || true; fi\n'
+                    '    if [ -n "$NBD_DEV" ]; then /opt/qemu/bin/qemu-nbd -d "$NBD_DEV" >/dev/null 2>&1 || true; fi\n'
+                    '    rm -rf -- disk\n'
+                    '}\n'
+                    "trap cleanup EXIT\n"
+                    "dd if=/dev/zero of=minidisk bs=1M count=64\n"
+                    "printf 'n\\np\\n1\\n\\n\\nt\\nb\\nw\\n\\n' | fdisk minidisk\n"
+                    "modprobe nbd max_part=8\n"
+                    "for i in $(seq 0 15); do\n"
+                    '    if /opt/qemu/bin/qemu-nbd -f raw -c "/dev/nbd${i}" minidisk 2>/dev/null; then\n'
+                    '        NBD_DEV="/dev/nbd${i}"\n'
+                    "        break\n"
+                    "    fi\n"
+                    "done\n"
+                    '[ -n "$NBD_DEV" ] || { echo "ERROR: no free /dev/nbd device" >&2; exit 1; }\n'
+                    'command -v partprobe >/dev/null 2>&1 && partprobe "$NBD_DEV" || true\n'
+                    "command -v udevadm >/dev/null 2>&1 && udevadm settle || true\n"
+                    'for _w in 1 2 3 4 5; do [ -b "${NBD_DEV}p1" ] && break; sleep 0.2; done\n'
+                    '[ -b "${NBD_DEV}p1" ] || { echo "ERROR: ${NBD_DEV}p1 did not appear" >&2; exit 1; }\n'
+                    'mkdosfs "${NBD_DEV}p1"\n'
+                    "mkdir -p disk\n"
+                    'mount "${NBD_DEV}p1" disk\n'
+                    "cp -- startup-config disk/startup-config\n"
+                    "sync\n"
+                )
+                _atomic_write_text(cjd_p, cjd_new, 0o755)
+                log("Hardened createjundisk.sh (nbd check, partprobe wait, EXIT trap).", "APPLIED")
+                ok_count += 1
+
     return fail_count == 0, ok_count, fail_count
 
 
@@ -1768,6 +1864,8 @@ def rollback(host_only=False):
             "/opt/unetlab/scripts/recover_iol_nvram.sh",
             "/opt/unetlab/scripts/nicorder.sh",
             "/opt/unetlab/scripts/pnet-host-tuning",
+            "/opt/unetlab/scripts/createjundisk.sh",
+            "/opt/unetlab/config_scripts/config_ceos.py",
             "/opt/unetlab/config_scripts/prep_cat9kv.sh",
             "/opt/unetlab/config_scripts/init_cat9kv.sh",
             "/opt/unetlab/config_scripts/prep_cat9kvuadp.sh",
