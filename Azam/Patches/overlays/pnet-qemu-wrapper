@@ -501,6 +501,13 @@ done
 
 _rewrite_balloon() {
     local spec="$1"
+    if [ "$IS_X86" -eq 1 ]; then
+        if [[ "$spec" =~ ^virtio-balloon(,.*)?$ ]]; then
+            spec="virtio-balloon-pci${BASH_REMATCH[1]}"
+        elif [[ "$spec" =~ ^driver=virtio-balloon(,.*)?$ ]]; then
+            spec="driver=virtio-balloon-pci${BASH_REMATCH[1]}"
+        fi
+    fi
     local slc="${spec,,}"
     if [ "$SUPPORTS_FREE_PAGE_REPORT" -eq 1 ] && [ "$SKIP_BALLOON" -eq 0 ] \
        && { [ "$IS_ISE" -eq 1 ] || [ "$IS_FTD_OR_FMC" -eq 1 ] || [ "${IS_CAT9KV:-0}" -eq 1 ] || [ "${IS_LINUX_GUEST:-0}" -eq 1 ] || [ "$IS_SDWAN" -eq 1 ] || [ "${IS_WLC_OR_AP:-0}" -eq 1 ]; }; then
@@ -879,7 +886,7 @@ if [ "$HAS_AUDIO_FLAG" -eq 0 ]; then
     fi
 fi
 
-# Pass 3.5: Self-heal empty pnetlab-execd cidata config.iso for cVAP (Bug 13)
+# Pass 3.5: Self-heal empty pnetlab-execd cidata config.iso for cVAP (Bug 14)
 # pnetlab-execd writes apvirtual.env beside config.iso but leaves config.iso empty (. and .. only).
 if [ -f "$PWD/apvirtual.env" ] && [ -f "$PWD/config.iso" ] && [ -w "$PWD" ]; then
     _ISO_GEN="$(command -v genisoimage 2>/dev/null || command -v mkisofs 2>/dev/null || true)"
@@ -915,7 +922,7 @@ if [ -f "$PWD/apvirtual.env" ] && [ -f "$PWD/config.iso" ] && [ -w "$PWD" ]; the
     fi
 fi
 
-# Pass 3.6: Ensure Cisco ISE VirtIO initramfs is repaired before immediate first boot (Bug 13)
+# Pass 3.6: Ensure Cisco ISE VirtIO initramfs is repaired before immediate first boot (Bug 11)
 if [ "$IS_ISE" -eq 1 ] && [ -x /usr/local/bin/pnet-fix-ise-virtio.py ]; then
     _ise_base=""
     if [ -f "$PWD/virtioa.qcow2" ] && command -v qemu-img >/dev/null 2>&1; then

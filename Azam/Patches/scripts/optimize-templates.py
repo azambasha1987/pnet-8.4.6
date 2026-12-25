@@ -200,6 +200,16 @@ def _rewrite_qemu_options(opts, tmpl_base, is_x86, full_text, is_graphical_keep=
         if skip_balloon and tok_lc.startswith("-device=virtio-balloon"):
             i += 1
             continue
+        if not skip_balloon and is_x86 and tok_lc == "-device" and re.match(r"^(?:driver=)?virtio-balloon(?:,.*)?$", nxt):
+            fixed_b = re.sub(r"^(driver=)?virtio-balloon\b", r"\1virtio-balloon-pci", tokens[i + 1])
+            cleaned.extend([tok, fixed_b])
+            i += 2
+            continue
+        if not skip_balloon and is_x86 and re.match(r"^-device=(?:driver=)?virtio-balloon(?:,.*)?$", tok_lc):
+            fixed_b = re.sub(r"^(-device=(?:driver=)?)virtio-balloon\b", r"\1virtio-balloon-pci", tok, flags=re.IGNORECASE)
+            cleaned.append(fixed_b)
+            i += 1
+            continue
         if tok_lc == "-cpu" and i + 1 < len(tokens):
             if seen_cpu:
                 i += 2
@@ -299,7 +309,7 @@ def optimize_template_file(file_path):
         is_x86 = True if not m_arch else (m_arch.group(1).lower() in ("x86_64", "i386", "x86"))
         new_content = content
 
-        # Lean 512 MB default + explicit qemu_nic: e1000 & shutdown: 1 for vios/viosl2 (Bug 29)
+        # Lean 512 MB default + explicit qemu_nic: e1000 & shutdown: 1 for vios/viosl2 (Bug 24)
         if t_lc in ("vios", "viosl2"):
             new_content = re.sub(r"^(ram:[ \t]*)1024([ \t]*(?:#.*)?)$", r"\g<1>512\2", new_content, count=1, flags=re.MULTILINE)
             new_content = _ensure_scalar_key(new_content, "qemu_nic", "e1000")
@@ -348,7 +358,7 @@ def optimize_template_file(file_path):
                 new_content = re.sub(r"^(ram:[ \t]*)(?:28762|16384)([ \t]*(?:#.*)?)$", r"\g<1>8192\2", new_content, count=1, flags=re.MULTILINE)
                 new_content = re.sub(r"^(cpu:[ \t]*)4([ \t]*(?:#.*)?)$", r"\g<1>2\2", new_content, count=1, flags=re.MULTILINE)
             elif t_lc == "ftd7":
-                # Label slots 0..7 so index 2 clearly reflects FTDv GigabitEthernet0/0 (Bug 30).
+                # Label slots 0..7 so index 2 clearly reflects FTDv GigabitEthernet0/0 (Bug 25).
                 new_content = _set_ftd7_eth_names(new_content)
             new_content = re.sub(r"^(console:[ \t]*)[\"']?vnc[\"']?([ \t]*(?:#.*)?)$", r"\g<1>telnet\2", new_content, count=1, flags=re.MULTILINE)
             new_content = re.sub(r"^\s*qemu_version:[ \t]*[\"']?(?:2\.12\.0|4\.1\.0|5\.2\.0)[\"']?[ \t]*(?:#.*)?\r?\n", "", new_content, count=1, flags=re.MULTILINE)
@@ -462,7 +472,7 @@ def _replace_device_field_value(content, field_name, old_vals_set, new_val):
 
 
 def optimize_device_templates(template_root=TEMPLATE_ROOT):
-    """Harden device/*.yml form defaults (Bug 24 docker mtu/console_2nd, Bug 29 vios first_nic)."""
+    """Harden device/*.yml form defaults (Bug 19 docker mtu/console_2nd, Bug 24 vios first_nic)."""
     dev_dir = os.path.join(template_root, "device")
     if not os.path.isdir(dev_dir):
         return 0
@@ -504,10 +514,11 @@ def optimize_device_templates(template_root=TEMPLATE_ROOT):
 
 
 def optimize_misc_templates(template_root=TEMPLATE_ROOT):
-    """Optimize non-QEMU templates (iol.yml ram 1024->512, netdevops.yml ram 4096->2048)."""
+    """Optimize non-QEMU templates (iol.yml & i86bi_linux.yml ram 1024->512, netdevops.yml ram 4096->2048)."""
     changed_n = 0
     rules = {
         "iol.yml": (r"^(ram:[ \t]*)1024([ \t]*(?:#.*)?)$", r"\g<1>512\2"),
+        "i86bi_linux.yml": (r"^(ram:[ \t]*)1024([ \t]*(?:#.*)?)$", r"\g<1>512\2"),
         "netdevops.yml": (r"^(ram:[ \t]*)4096([ \t]*(?:#.*)?)$", r"\g<1>2048\2"),
     }
     for arch_dir in ("intel", "amd"):

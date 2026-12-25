@@ -1,5 +1,5 @@
 #!/bin/sh
-# pnet-nsenter-wrapper — PNetLab nsenter wrapper for Bug 21
+# pnet-nsenter-wrapper — PNetLab nsenter wrapper for Bug 19
 # Fixes:
 #  1. Docker bridge `eth0` collision in guestNameFree (`ip link set dev eth0 name mgmt*`):
 #     brings UP `eth0` down before rename (avoiding EBUSY/File exists), then restores UP state on the renamed interface.

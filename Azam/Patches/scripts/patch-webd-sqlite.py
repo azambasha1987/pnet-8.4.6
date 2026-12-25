@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""patch-webd-sqlite.py — PNetLab SQLite WAL Single-Writer Pool Patch (Bug 24).
+"""patch-webd-sqlite.py — PNetLab SQLite WAL Single-Writer Pool Patch (Bug 22).
 Maintained in Azam/Patches/scripts/ for personal lab environments.
 
 Purpose:

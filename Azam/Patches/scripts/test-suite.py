@@ -273,10 +273,21 @@ def test_opt1_qemu_wrapper_transformation():
              "-device", "vmxnet3,netdev=net0", "-device", "e1000,netdev=net1"],
             cwd=vmxnet_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=15
         )
-        if "virtio-net-pci,netdev=net1" in res_vmxnet.stdout.splitlines():
+        if any("virtio-net-pci,netdev=net1" in ln for ln in res_vmxnet.stdout.splitlines()):
             return False, f"Wrapper matched vmxnet3 NIC as Juniper vMX opt-in: {res_vmxnet.stdout.splitlines()}"
 
-    # Docker & nsenter CLI wrappers & diversions check (Bug 20 /node_shell.sh -u 0 & Bug 21 netns/eth0)
+        # Regression test: x86 abstract `-device virtio-balloon` (e.g. 8.4.6 xrdvr.yml) -> virtio-balloon-pci
+        xrdvr_dir = os.path.join(tmpdir, "xrdvr_node")
+        os.makedirs(xrdvr_dir, exist_ok=True)
+        res_xrdvr = subprocess.run(
+            [wcopy, "-machine", "type=q35,kernel-irqchip=split,accel=kvm", "-nographic", "-device", "virtio-balloon"],
+            cwd=xrdvr_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=15,
+        )
+        xrdvr_args = res_xrdvr.stdout.splitlines()
+        if "virtio-balloon-pci" not in xrdvr_args or "virtio-balloon" in xrdvr_args:
+            return False, f"Wrapper did not normalize x86 abstract virtio-balloon -> virtio-balloon-pci: {xrdvr_args}"
+
+    # Docker & nsenter CLI wrappers & diversions check (Bug 18 /node_shell.sh -u 0 & Bug 19 netns/eth0)
     dwrapper = "/usr/local/bin/pnet-docker-wrapper"
     if not os.path.isfile(dwrapper) or not os.access(dwrapper, os.X_OK):
         return False, f"{dwrapper} not found or not executable"
@@ -321,7 +332,7 @@ def test_opt1_qemu_wrapper_transformation():
         )
         ns_args = r_ns.stdout.splitlines()
         if ns_args != ["-H=unix:///var/run/docker.sock", "exec", "-u", "0", "splunk_n1", "chmod", "+x", "/node_shell.sh"]:
-            return False, f"Docker wrapper failed Bug 20 -u 0 injection: {ns_args}"
+            return False, f"Docker wrapper failed Bug 18 -u 0 injection: {ns_args}"
         r_ps = subprocess.run([dwcopy, "ps", "-q"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=10)
         if r_ps.stdout.splitlines() != ["ps", "-q"]:
             return False, f"Docker wrapper altered non-exec command: {r_ps.stdout.splitlines()}"
@@ -1475,7 +1486,7 @@ def test_opt21_wlc_and_ap_optimization():
 
 
 def test_opt22_cidata_and_cluster_placement_fixes():
-    """Test 21: Verify Bugs 16 & 17 fixes (cVAP empty config.iso heal, cluster_host XML sync, overlay parity)."""
+    """Test 21: Verify Bugs 14 & 15 fixes (cVAP empty config.iso heal, cluster_host XML sync, overlay parity)."""
     # 1. Verify pnet-qemu-wrapper repacks empty config.iso + adds WLC_DHCP_OPT43=1 cleanly
     wrapper = "/usr/local/bin/pnet-qemu-wrapper"
     if not shutil.which("genisoimage") and not shutil.which("mkisofs"):
@@ -1516,7 +1527,7 @@ def test_opt22_cidata_and_cluster_placement_fixes():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     if getattr(mod, "SANITIZER_VERSION", 0) < 9 or not hasattr(mod, "_get_db_placements"):
-        return False, "sanitize-labs.py missing Bug 17 cluster_host reconciler (v9+)"
+        return False, "sanitize-labs.py missing Bug 15 cluster_host reconciler (v9+)"
     with tempfile.TemporaryDirectory() as dbdir:
         import sqlite3
         dbp = os.path.join(dbdir, "pnetlab.db")
@@ -1542,7 +1553,7 @@ def test_opt22_cidata_and_cluster_placement_fixes():
 
 
 def test_opt23_windows_kvm_hv_optimization():
-    """Test 22: Verify Windows Hyper-V enlightenments and template tuning (Bug 19)."""
+    """Test 22: Verify Windows Hyper-V enlightenments and template tuning (Bug 17)."""
     for arch in ("intel", "amd"):
         for tname in ("win.yml", "win10.yml", "win11.yml", "winserver.yml"):
             tp = f"/opt/unetlab/html/templates/{arch}/{tname}"
@@ -1614,14 +1625,14 @@ def test_opt23_windows_kvm_hv_optimization():
 
 
 def test_opt24_ebtables_gw_guard():
-    """Test 23: Verify pnet0 ebtables Gateway-MAC Spoof & DHCP Server Guard (Bug 15)."""
+    """Test 23: Verify pnet0 ebtables Gateway-MAC Spoof & DHCP Server Guard (Bug 13)."""
     ovf_script = "/usr/local/sbin/pnet-post-ovfstartup.sh"
     if not os.path.isfile(ovf_script):
         return False, f"{ovf_script} missing"
     src = open(ovf_script, "r", encoding="utf-8", errors="ignore").read()
     for req in ("PNETLAB-GW-GUARD", "--arp-ip-src 192.168.1.1", "--ip-src 192.168.1.1", "--ip-sport 67"):
         if req not in src:
-            return False, f"{ovf_script} missing Bug 15 guard rule ({req})"
+            return False, f"{ovf_script} missing Bug 13 guard rule ({req})"
 
     if shutil.which("ebtables"):
         ok_l, out_l = run_cmd(["ebtables", "-t", "filter", "-L", "PNETLAB-GW-GUARD"])
@@ -1662,7 +1673,7 @@ def test_opt26_config_scripts_parity():
 
 
 def test_opt27_templates_prep_and_iol_nvram():
-    """Test 26: Verify vios/ftd7/cat9k*/asav/docker templates, cat9k prep XML & 8.4.x IOL NVRAM scripts (Bugs 21,25,26,27,28)."""
+    """Test 26: Verify vios/ftd7/cat9k*/asav/docker templates, cat9k prep XML & 8.4.x IOL NVRAM scripts (Bugs 19,23,24,25,26)."""
     try:
         import yaml as _yaml
     except ImportError:
@@ -1713,7 +1724,7 @@ def test_opt27_templates_prep_and_iol_nvram():
         if os.path.isfile(c9p):
             c9src = open(c9p, "r", encoding="utf-8", errors="ignore").read()
             if "$(seq 1 25)" in c9src and "<port_count>25</port_count>" not in c9src:
-                return False, f"{c9p} has $(seq 1 25) without <port_count>25</port_count> (Bug 25)"
+                return False, f"{c9p} has $(seq 1 25) without <port_count>25</port_count> (Bug 23)"
 
     fix_iol = "/opt/unetlab/scripts/fix_iol_nvram.sh"
     rec_iol = "/opt/unetlab/scripts/recover_iol_nvram.sh"
@@ -1722,7 +1733,7 @@ def test_opt27_templates_prep_and_iol_nvram():
             return False, f"{ip} missing or not executable"
         isrc = open(ip, "r", encoding="utf-8", errors="ignore").read()
         if "[0-9]+/[0-9]+/nvram_" not in isrc and "([0-9]+/[0-9]+|" not in isrc:
-            return False, f"{ip} missing 8.4.x numeric /tmp/<session>/<node_session> regex (Bug 28)"
+            return False, f"{ip} missing 8.4.x numeric /tmp/<session>/<node_session> regex (Bug 26)"
 
     if os.path.isfile("/opt/unetlab/addons/iol/bin/CiscoIOUKeygen3.py"):
         iourc_p = "/opt/unetlab/addons/iol/bin/iourc"
@@ -1733,7 +1744,7 @@ def test_opt27_templates_prep_and_iol_nvram():
 
 
 def test_opt28_sanitizer_v11_and_master_orphan_reaper():
-    """Test 27: Verify sanitizer v14 IOL VTP, lock GC, stale Master tmp cleanup (Bugs 17,23,28) & Master IOL reaper (Bug 22)."""
+    """Test 27: Verify sanitizer v14 IOL VTP, lock GC, stale Master tmp cleanup (Bugs 15,21,26) & Master IOL reaper (Bug 20)."""
     san_path = "/usr/local/bin/pnet-sanitize-labs.py"
     spec = importlib.util.spec_from_file_location("pnet_san_v11", san_path)
     mod = importlib.util.module_from_spec(spec)
@@ -1790,7 +1801,7 @@ def test_opt28_sanitizer_v11_and_master_orphan_reaper():
     mod_o = importlib.util.module_from_spec(spec_o)
     spec_o.loader.exec_module(mod_o)
     if not hasattr(mod_o, "find_master_iol_orphans") or not hasattr(mod_o, "_get_master_running_iol_sessions"):
-        return False, f"{orphan_py} missing Master safe IOL orphan reaper functions (Bug 22)"
+        return False, f"{orphan_py} missing Master safe IOL orphan reaper functions (Bug 20)"
     import sqlite3 as _sq
     with tempfile.TemporaryDirectory() as dbd:
         db_p = os.path.join(dbd, "pnetlab.db")
@@ -1820,6 +1831,7 @@ def test_opt29_pending_templates_and_wrapper():
         ("intel/cat9kvq200.yml", {"ram": 18432, "cpulimit": 0, "shutdown": 1, "qemu_nic": "virtio-net-pci"}),
         ("intel/asav.yml", {"ram": 2048, "cpu": 1, "shutdown": 1, "qemu_nic": "virtio-net-pci"}),
         ("intel/iol.yml", {"ram": 512, "nvram": 1024}),
+        ("intel/i86bi_linux.yml", {"ram": 512, "nvram": 1024}),
         ("intel/netdevops.yml", {"ram": 2048, "mtu": 1500, "console_2nd": "telnet"}),
         ("intel/linux.yml", {"ram": 2048, "qemu_nic": "virtio-net-pci"}),
     ]
@@ -1841,6 +1853,13 @@ def test_opt29_pending_templates_and_wrapper():
             qo = str(data.get("qemu_options") or "")
             if "-display none" in qo or "-serial mon:stdio" in qo:
                 return False, f"{fp} retains redundant -display none / -serial mon:stdio: {qo}"
+
+    xrdvr_p = "/opt/unetlab/html/templates/intel/xrdvr.yml"
+    if os.path.isfile(xrdvr_p):
+        xd = _yaml.safe_load(open(xrdvr_p, "r", encoding="utf-8", errors="ignore").read()) or {}
+        xqo = str(xd.get("qemu_options") or "")
+        if "virtio-balloon-pci" not in xqo:
+            return False, f"{xrdvr_p} missing virtio-balloon-pci fix: {xqo}"
 
     viosl2_p = "/opt/unetlab/html/templates/intel/viosl2.yml"
     if os.path.isfile(viosl2_p):
@@ -2131,10 +2150,10 @@ TESTS = [
     ("Optimization 20: WLC/AP/WiFi Tuning, Wrapper & Lock Debounce", test_opt21_wlc_and_ap_optimization),
     ("Optimization 21: cVAP cidata & Cluster Placement", test_opt22_cidata_and_cluster_placement_fixes),
     ("Optimization 22: Windows KVM Enlightenments & Template Tuning", test_opt23_windows_kvm_hv_optimization),
-    ("Optimization 23: pnet0 ebtables Gateway & DHCP Guard (Bug 15)", test_opt24_ebtables_gw_guard),
+    ("Optimization 23: pnet0 ebtables Gateway & DHCP Guard (Bug 13)", test_opt24_ebtables_gw_guard),
     ("Optimization 24: Telemetry DB Health", test_opt25_telemetryd_health),
     ("Optimization 25: Config Scripts Overlay Parity", test_opt26_config_scripts_parity),
-    ("Optimization 26: Templates, Cat9k XML & 8.4.x IOL NVRAM (Bugs 21, 25-28)", test_opt27_templates_prep_and_iol_nvram),
+    ("Optimization 26: Templates, Cat9k XML & 8.4.x IOL NVRAM (Bugs 19, 23-26)", test_opt27_templates_prep_and_iol_nvram),
     ("Optimization 27: Sanitizer v11 VTP/Lock GC & Master IOL Reaper", test_opt28_sanitizer_v11_and_master_orphan_reaper),
     ("Optimization 28: Pending Device Templates & Wrapper Flags", test_opt29_pending_templates_and_wrapper),
     ("Optimization 29: Splunk 9.4 PNetLab Root/iproute2 Image", test_opt30_splunk_pnet_readiness),

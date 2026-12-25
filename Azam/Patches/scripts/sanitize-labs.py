@@ -55,7 +55,7 @@ UNTHROTTLE_MANAGER_TEMPLATES = {"catmanager", "c9800cl", "cat9kv", "cat9kvuadp",
 WLC_WIFI_CPU_TEMPLATES = {"c9800cl", "vwlc", "cvap", "cvapvw", "cwificlient", "wificlient", "wifiap", "wifista", "cat9kv", "cat9kvuadp", "cat9kvq200"}
 
 # Cache schema version: bump whenever sanitize_unl_file gains new in-place heals
-# (v14: Bug 17 stale Master tmp dir cleanup for stopped Satellite-placed nodes).
+# (v14: Bug 15 stale Master tmp dir cleanup for stopped Satellite-placed nodes).
 SANITIZER_VERSION = 14
 
 LOCK_FILE = "/run/lock/pnet-lab-sanitizer.lock"
@@ -365,7 +365,7 @@ def _cleanup_stale_master_placement_dirs(
     role_conf="/etc/pnetlab/role.conf",
     dry_run=False,
 ):
-    """Remove leftover stopped /opt/unetlab/tmp/<lab_session>/<node_session> dirs on Master for Satellite-placed nodes (Bug 17)."""
+    """Remove leftover stopped /opt/unetlab/tmp/<lab_session>/<node_session> dirs on Master for Satellite-placed nodes (Bug 15)."""
     if os.path.isfile(role_conf):
         try:
             with open(role_conf, "r", encoding="utf-8", errors="ignore") as rf:
@@ -898,7 +898,7 @@ def _run_target(target, upgrade_nic, cache_file=None, backup_root=BACKUP_ROOT):
         print(f"[+] Cleaned {locks_cleaned} stale .lock.flock files in {target}.")
     tmp_cleaned = _cleanup_stale_master_placement_dirs()
     if tmp_cleaned:
-        print(f"[+] Removed {tmp_cleaned} stale Master workspace dir(s) for Satellite-placed nodes (Bug 17).")
+        print(f"[+] Removed {tmp_cleaned} stale Master workspace dir(s) for Satellite-placed nodes (Bug 15).")
     print(f"[SUCCESS] Scanned {total} labs. Skipped (unchanged): {skipped}. Processed: {total - skipped}. Sanitized: {count} labs.")
     return 0
 

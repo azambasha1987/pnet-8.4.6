@@ -1133,7 +1133,7 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
             log(f"Normalized regex escape sequences in {', '.join(sw_fixed)} (zero Python 3.12+ SyntaxWarnings).", "APPLIED")
             ok_count += 1
 
-        # 11. Enforce overlay parity for hardened config_* scripts (Bug 18: config_cat9kv.py, config_asav.py, etc.)
+        # 11. Enforce overlay parity for hardened config_* scripts (Bug 16: config_cat9kv.py, config_asav.py, etc.)
         overlay_dir = os.path.join(SCRIPT_DIR, "overlays")
         managed_cfg_overlays = (
             "config_vios.py", "config_viosl2.py", "config_asav.py",
@@ -1170,7 +1170,7 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
         else:
             ok_count += 1
 
-    # 12. Fix ALL 6 Cat9Kv Doppler XML <port_count> mismatches with `seq 1 25` (Bug 25)
+    # 12. Fix ALL 6 Cat9Kv Doppler XML <port_count> mismatches with `seq 1 25` (Bug 23)
     cat9k_prep_fixed = 0
     cat9k_prep_dirty = []
     for c9_name in ("prep_cat9kv.sh", "init_cat9kv.sh", "prep_cat9kvuadp.sh", "init_cat9kvuadp.sh", "prep_cat9kvq200.sh", "init_cat9kvq200.sh"):
@@ -1190,7 +1190,7 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
     if cat9k_prep_dirty:
         msg = f"Cat9Kv Doppler XML <port_count> mismatch in {', '.join(cat9k_prep_dirty)}"
         if check_mode:
-            log(f"{msg} (Bug 25 --check failed).", "WARN")
+            log(f"{msg} (Bug 23 --check failed).", "WARN")
             fail_count += 1
         else:
             log(f"Would fix {msg} (Dry Run).", "APPLIED")
@@ -1201,10 +1201,10 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
     else:
         ok_count += 1
 
-    # 13. Fix fix_iol_nvram.sh & recover_iol_nvram.sh 8.4.x path handling (Bug 28)
+    # 13. Fix fix_iol_nvram.sh & recover_iol_nvram.sh 8.4.x path handling (Bug 26)
     fix_iol_script = (
         "#!/bin/bash\n"
-        "# Hardened by Azam/Patches (Bug 28): supports 8.4.x /opt/unetlab/tmp/<session>/<node_session>/nvram_%05d\n"
+        "# Hardened by Azam/Patches (Bug 26): supports 8.4.x /opt/unetlab/tmp/<session>/<node_session>/nvram_%05d\n"
         "# as well as legacy /opt/unetlab/tmp/<pod>/<uuid>/<node_id>/nvram_%05d.\n"
         "if [ ${#} -ne 1 ]; then\n"
         "    echo 'ERROR: Must need a NVRAM file as argument.'\n"
@@ -1229,7 +1229,7 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
     )
     rec_iol_script = (
         "#!/bin/bash\n"
-        "# Hardened by Azam/Patches (Bug 28): supports 8.4.x numeric session paths and legacy UUID paths.\n"
+        "# Hardened by Azam/Patches (Bug 26): supports 8.4.x numeric session paths and legacy UUID paths.\n"
         "LIST=$(find /opt/unetlab/tmp -name 'nvram_[0-9]*' 2>/dev/null)\n"
         "for NVRAM in $LIST; do\n"
         "    [ -f \"$NVRAM\" ] || continue\n"
@@ -1263,7 +1263,7 @@ def _apply_host_app_hardening(dry_run=False, check_mode=False):
             cur_iol = open(iol_sp, "r", encoding="utf-8", errors="replace").read()
             if cur_iol != iol_desired:
                 if check_mode:
-                    log(f"{iol_sp} uses legacy UUID-only tmp regex (Bug 28 --check failed).", "WARN")
+                    log(f"{iol_sp} uses legacy UUID-only tmp regex (Bug 26 --check failed).", "WARN")
                     fail_count += 1
                 elif dry_run:
                     log(f"Would update {iol_sp} for 8.4.x numeric session paths (Dry Run).", "APPLIED")
