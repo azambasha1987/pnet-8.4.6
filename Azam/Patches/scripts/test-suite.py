@@ -159,15 +159,15 @@ def test_opt1_qemu_wrapper_transformation():
             return False, f"Wrapper injected unneeded virtio-balloon on nxosv9k: {balloon_hits}"
         if any("file=sataa.qcow2" in a and "aio=io_uring" in a for a in nxos_args):
             return False, f"Wrapper injected aio=io_uring onto AHCI/SATA disk: {nxos_args}"
-        if "-m" not in nxos_args or nxos_args[nxos_args.index("-m") + 1] != "5120":
-            return False, f"Wrapper did not tune default nxosv9k 8192->5120 MB: {nxos_args}"
+        if "-m" not in nxos_args or nxos_args[nxos_args.index("-m") + 1] != "6144":
+            return False, f"Wrapper did not tune default nxosv9k 8192->6144 MB: {nxos_args}"
         # Verify cache=none (O_DIRECT) is injected on disk-backed filesystems (e.g. /var/tmp on ext4)
         var_nxos = tempfile.mkdtemp(dir="/var/tmp") if os.path.isdir("/var/tmp") else nxos_dir
         try:
             with open(os.path.join(var_nxos, "nxosv9k-10.6.2.F.yaml"), "w", encoding="utf-8") as yf:
                 yf.write("id: nxosv9k\n")
             res_var_nxos = subprocess.run(
-                [wcopy, "-nographic", "-m", "5120",
+                [wcopy, "-nographic", "-m", "6144",
                  "-drive", "file=sataa.qcow2,if=none,id=drive-sata-disk0,format=qcow2",
                  "-device", "e1000,netdev=net0"],
                 cwd=var_nxos, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=15
@@ -287,6 +287,125 @@ def test_opt1_qemu_wrapper_transformation():
         if "virtio-balloon-pci" not in xrdvr_args or "virtio-balloon" in xrdvr_args:
             return False, f"Wrapper did not normalize x86 abstract virtio-balloon -> virtio-balloon-pci: {xrdvr_args}"
 
+        # Regression tests: R9-Master 40-image optimization audit rules
+        bigip_dir = os.path.join(tmpdir, "bigip_node")
+        os.makedirs(bigip_dir, exist_ok=True)
+        r_bigip = subprocess.run(
+            [wcopy, "-nographic", "-m", "4096", "-smp", "2",
+             "-hda", "/opt/unetlab/addons/qemu/bigip-16.0.1-003-L1/virtioa.qcow2",
+             "-vga", "none", "-device", "e1000,netdev=net0", "-netdev", "tap,id=net0,ifname=vunl10_0,script=no"],
+            cwd=bigip_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=15,
+        )
+        bip = r_bigip.stdout.splitlines()
+        if "-vga" not in bip or bip[bip.index("-vga") + 1] != "std":
+            return False, f"Wrapper failed to preserve -vga std for BIG-IP: {bip}"
+        if bip[bip.index("-m") + 1] != "2048" or "cpus=1,sockets=1,cores=1,threads=1" not in bip:
+            return False, f"Wrapper failed BIG-IP lean 4096/2 -> 2048/1 tuning: {bip}"
+        if "virtio-net-pci,netdev=net0,csum=off,gso=off" not in bip or not any("free-page-reporting=on" in a for a in bip):
+            return False, f"Wrapper failed BIG-IP virtio/FPR optimization: {bip}"
+
+        # Base winserver-S2012-R2-x64 -> 2048 MB; role images (-adcs / -interview) stay 4096 MB
+        r_ws_base = subprocess.run(
+            [wcopy, "-vnc", ":23", "-m", "4096",
+             "-hda", "/opt/unetlab/addons/qemu/winserver-S2012-R2-x64/virtioa.qcow2"],
+            cwd=wsrv_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=15,
+        )
+        if r_ws_base.stdout.splitlines()[r_ws_base.stdout.splitlines().index("-m") + 1] != "2048":
+            return False, f"Wrapper did not lower base winserver 4096->2048 MB: {r_ws_base.stdout.splitlines()}"
+        r_ws_adcs = subprocess.run(
+            [wcopy, "-vnc", ":24", "-m", "4096",
+             "-hda", "/opt/unetlab/addons/qemu/winserver-S2012-R2-x64-adcs/virtioa.qcow2"],
+            cwd=wsrv_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=15,
+        )
+        if r_ws_adcs.stdout.splitlines()[r_ws_adcs.stdout.splitlines().index("-m") + 1] != "4096":
+            return False, f"Wrapper lowered ADCS winserver below 4096 MB: {r_ws_adcs.stdout.splitlines()}"
+        # Truncated -name winserver-S2012-R2-x64-a with relative qcow2 backing -adcs must also stay 4096 MB
+        ws_trunc_dir = os.path.join(tmpdir, "ws_adcs_trunc")
+        os.makedirs(ws_trunc_dir, exist_ok=True)
+        with open(os.path.join(ws_trunc_dir, "virtioa.qcow2"), "wb") as qf:
+            qf.write(b"QFI\xfb\x00\x00\x00\x03" + b"/opt/unetlab/addons/qemu/winserver-S2012-R2-x64-adcs/virtioa.qcow2".ljust(256, b"\x00"))
+        r_ws_trunc = subprocess.run(
+            [wcopy, "-name", "winserver-S2012-R2-x64-a", "-vnc", ":25", "-m", "4096",
+             "-drive", "file=virtioa.qcow2,if=virtio"],
+            cwd=ws_trunc_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=15,
+        )
+        if r_ws_trunc.stdout.splitlines()[r_ws_trunc.stdout.splitlines().index("-m") + 1] != "4096":
+            return False, f"Wrapper lowered truncated-name ADCS winserver below 4096 MB: {r_ws_trunc.stdout.splitlines()}"
+        ws_base_dir = os.path.join(tmpdir, "ws_base_rel")
+        os.makedirs(ws_base_dir, exist_ok=True)
+        with open(os.path.join(ws_base_dir, "virtioa.qcow2"), "wb") as qf:
+            qf.write(b"QFI\xfb\x00\x00\x00\x03" + b"/opt/unetlab/addons/qemu/winserver-S2012-R2-x64/virtioa.qcow2".ljust(256, b"\x00"))
+        r_ws_brel = subprocess.run(
+            [wcopy, "-name", "SRV1", "-vnc", ":26", "-m", "4096",
+             "-drive", "file=virtioa.qcow2,if=virtio"],
+            cwd=ws_base_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=15,
+        )
+        if r_ws_brel.stdout.splitlines()[r_ws_brel.stdout.splitlines().index("-m") + 1] != "2048":
+            return False, f"Wrapper failed relative base winserver 4096->2048 MB: {r_ws_brel.stdout.splitlines()}"
+
+        cpsg_dir = os.path.join(tmpdir, "cpsg_node")
+        os.makedirs(cpsg_dir, exist_ok=True)
+        r_cpsg = subprocess.run(
+            [wcopy, "-nographic", "-m", "6144", "-rtc", "base=utc",
+             "-hda", "/opt/unetlab/addons/qemu/cpsg-R81.20-Licensed/hda.qcow2",
+             "-device", "e1000,netdev=net0", "-netdev", "tap,id=net0,ifname=vunl11_0,script=no"],
+            cwd=cpsg_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=15,
+        )
+        cpa = r_cpsg.stdout.splitlines()
+        if "-rtc" not in cpa or cpa[cpa.index("-rtc") + 1] != "base=2022-12-31":
+            return False, f"Wrapper failed CPSG -rtc base=2022-12-31 preservation: {cpa}"
+        if "-m" not in cpa or cpa[cpa.index("-m") + 1] != "4096":
+            return False, f"Wrapper failed CPSG 6144->4096 tuning: {cpa}"
+        if "virtio-net-pci,netdev=net0,csum=off,gso=off" not in cpa or not any("free-page-reporting=on" in a for a in cpa):
+            return False, f"Wrapper failed CPSG virtio/FPR optimization: {cpa}"
+
+        meraki_dir = os.path.join(tmpdir, "meraki_node")
+        os.makedirs(meraki_dir, exist_ok=True)
+        r_mer = subprocess.run(
+            [wcopy, "-vnc", ":20", "-usbdevice", "tablet", "-m", "2048",
+             "-drive", "file=/opt/unetlab/addons/qemu/linux-meraki-vmx-18.211.6/virtioa.qcow2,if=virtio,cache=writeback",
+             "-device", "e1000,netdev=net0"],
+            cwd=meraki_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=15,
+        )
+        ma = r_mer.stdout.splitlines()
+        if not any("ich9-ahci" in a for a in ma) or any("aio=io_uring" in a for a in ma) or "-usbdevice" in ma:
+            return False, f"Wrapper failed Meraki vMX AHCI/no-io_uring/no-tablet rewrite: {ma}"
+        if os.path.isfile("/opt/qemu/share/qemu/OVMF.fd") and "/opt/qemu/share/qemu/OVMF.fd" not in ma:
+            return False, f"Wrapper failed Meraki vMX OVMF.fd injection: {ma}"
+
+        csr_old_dir = os.path.join(tmpdir, "csr_old_node")
+        os.makedirs(csr_old_dir, exist_ok=True)
+        r_csro = subprocess.run(
+            [wcopy, "-nographic", "-cpu", "Nehalem",
+             "-hda", "/opt/unetlab/addons/qemu/csr1000vng-17.03.08a/virtioa.qcow2"],
+            cwd=csr_old_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=15,
+        )
+        coa = r_csro.stdout.splitlines()
+        if os.path.exists("/dev/kvm") and ("host,+invtsc,migratable=no" not in coa or not any("free-page-reporting=on" in a for a in coa)):
+            return False, f"Wrapper failed CSR1000vng Nehalem->host+invtsc/FPR upgrade: {coa}"
+
+        tcl_dir = os.path.join(tmpdir, "tcl_node")
+        os.makedirs(tcl_dir, exist_ok=True)
+        r_tcl = subprocess.run(
+            [wcopy, "-vnc", ":21", "-usbdevice", "tablet", "-m", "2048", "-smp", "2",
+             "-hda", "/opt/unetlab/addons/qemu/linux-server-tcl-17.0/virtioa.qcow2"],
+            cwd=tcl_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=15,
+        )
+        ta = r_tcl.stdout.splitlines()
+        if "-usbdevice" in ta or ta[ta.index("-m") + 1] != "512" or "cpus=1,sockets=1,cores=1,threads=1" not in ta:
+            return False, f"Wrapper failed linux-server-tcl micro tuning (512/1/no-tablet): {ta}"
+
+        if os.path.exists("/dev/kvm"):
+            r_wsrv_hv = subprocess.run(
+                [wcopy, "-vnc", ":22", "-cpu", "host,+fsgsbase,hv_relaxed,hv_time",
+                 "-hda", "/opt/unetlab/addons/qemu/winserver-S2012-R2-x64/virtioa.qcow2"],
+                cwd=wsrv_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=15,
+            )
+            wsa = " ".join(r_wsrv_hv.stdout.splitlines())
+            for hvf in ("hv_reset", "hv_runtime", "hv_tlbflush", "hv_ipi", "hv_frequencies"):
+                if hvf not in wsa:
+                    return False, f"Wrapper missed Hyper-V enlightenment {hvf} on Windows: {wsa}"
+
     # Docker & nsenter CLI wrappers & diversions check (Bug 18 /node_shell.sh -u 0 & Bug 19 netns/eth0)
     dwrapper = "/usr/local/bin/pnet-docker-wrapper"
     if not os.path.isfile(dwrapper) or not os.access(dwrapper, os.X_OK):
@@ -354,7 +473,23 @@ def test_opt1_qemu_wrapper_transformation():
         if not any("link set dev eth0 down" in ln for ln in logged) or not any("link set dev mgmt0 up" in ln for ln in logged):
             return False, f"nsenter wrapper failed eth0 down->rename->up sequence: {logged}"
 
-    return True, "QEMU, Docker & nsenter wrappers, dpkg-diversions (+invtsc, safe virtio, /node_shell.sh -u 0, eth0 bridge) verified"
+    # IOL KSM wrapper & diversion check
+    iwrapper = "/usr/local/bin/pnet-iol-wrapper"
+    if not os.path.isfile(iwrapper) or not os.access(iwrapper, os.X_OK):
+        return False, f"{iwrapper} not found or not executable"
+    with open(iwrapper, "r", encoding="utf-8", errors="ignore") as iwf:
+        isrc = iwf.read()
+    if "_PNET_IOL_WRAPPED" not in isrc or "ksm_merge_exec" not in isrc:
+        return False, f"{iwrapper} missing _PNET_IOL_WRAPPED or ksm_merge_exec"
+    if os.path.isfile("/opt/unetlab/wrappers/iol_wrapper"):
+        ok_id, out_id = run_cmd(["dpkg-divert", "--list", "/opt/unetlab/wrappers/iol_wrapper"])
+        if not ok_id or "iol_wrapper.real" not in out_id:
+            return False, "/opt/unetlab/wrappers/iol_wrapper is not diverted to iol_wrapper.real"
+        with open("/opt/unetlab/wrappers/iol_wrapper", "r", encoding="utf-8", errors="ignore") as iwf2:
+            if iwf2.read() != isrc:
+                return False, "/opt/unetlab/wrappers/iol_wrapper is out of sync with /usr/local/bin/pnet-iol-wrapper"
+
+    return True, "QEMU, Docker, nsenter & IOL wrappers, dpkg-diversions (+invtsc, safe virtio, KSM, /node_shell.sh -u 0, eth0 bridge) verified"
 
 
 def test_opt2_network_vhost_and_queues():
@@ -411,7 +546,12 @@ def test_opt3_ksm_static_zero_pages():
         with open(wrapper, "r", encoding="utf-8", errors="ignore") as wf:
             if "ksm-burst/trigger" not in wf.read():
                 return False, "pnet-qemu-wrapper missing ksm-burst/trigger signal"
-    return True, f"8.4.x KSM static + boot-burst active (pages_to_scan={pages}, use_zero_pages=1)"
+    ksm_tune = "/opt/unetlab/scripts/pnetlab-ksm-tune.sh"
+    if os.path.isfile(ksm_tune):
+        with open(ksm_tune, "r", encoding="utf-8", errors="ignore") as kf:
+            if "/addons/iol/bin/" not in kf.read():
+                return False, f"{ksm_tune} qemu_count() missing /addons/iol/bin/ IOL counting"
+    return True, f"8.4.x KSM static + boot-burst + IOL gate active (pages_to_scan={pages}, use_zero_pages=1)"
 
 
 def _get_host_role():

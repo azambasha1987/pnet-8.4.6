@@ -99,7 +99,7 @@ def is_ksm_switched_on(default_run):
 
 
 def qemu_count():
-    """Count non-zombie qemu-system-* processes matching pnetlab-ksm-tune.sh."""
+    """Count non-zombie qemu-system-* and IOL guest processes (matches patched pnetlab-ksm-tune.sh)."""
     count = 0
     try:
         entries = os.listdir("/proc")
@@ -113,7 +113,9 @@ def qemu_count():
             target = os.readlink(exe_path)
         except OSError:
             continue
-        if not re.search(r"/qemu-system-[^/]+$", target):
+        if not (re.search(r"/qemu-system-[^/]+$", target) or "/addons/iol/bin/" in target):
+            continue
+        if target.endswith("/iol_wrapper") or target.endswith("/iol_wrapper.real"):
             continue
         stat_txt = _read_str(f"/proc/{ent}/stat")
         if not stat_txt:
@@ -147,7 +149,11 @@ def has_slow_heavy_appliance():
                 cmd = f.read().replace(b"\x00", b" ").decode("utf-8", errors="ignore").lower()
         except OSError:
             continue
-        if any(tok in cmd for tok in ("ise-", "/ise", "ftd", "fmc", "cat9kv", "catmanager", "c9800cl", "cvap", "cwificlient")):
+        if any(tok in cmd for tok in (
+            "ise-", "/ise", "ftd", "fmc", "cat9kv", "catmanager", "c9800cl",
+            "cvap", "cwificlient", "wificlient", "bigip", "cpsg", "nxosv9k",
+            "netops", "win-10", "winserver", "meraki",
+        )):
             return True
     return False
 

@@ -522,6 +522,41 @@ else
     log_ok "Upstream 8.4.x static KSM + use_zero_pages=1 + smart_scan=1 + pnet-ksm-burst active."
 fi
 
+# Ensure pnetlab-ksm-tune.sh idle gate also counts running x86_64/i386 IOL guests (wrapped via ksm_merge_exec)
+KSM_TUNE_HOST="/opt/unetlab/scripts/pnetlab-ksm-tune.sh"
+if [ -f "$KSM_TUNE_HOST" ]; then
+    if ! grep -q '/addons/iol/bin/' "$KSM_TUNE_HOST" 2>/dev/null; then
+        if [ "$IS_DRYRUN" -eq 1 ]; then
+            log_drift "$KSM_TUNE_HOST qemu_count() does not yet count running IOL guests"
+        else
+            [ -f "${KSM_TUNE_HOST}.orig" ] || cp -p "$KSM_TUNE_HOST" "${KSM_TUNE_HOST}.orig"
+            python3 - "$KSM_TUNE_HOST" <<'PYKSM'
+import os, sys
+p = sys.argv[1]
+txt = open(p, "r", encoding="utf-8").read()
+old = """    exes=$(find "$PROC_ROOT"/[0-9]*/exe -maxdepth 0 -lname '*/qemu-system-*' 2>/dev/null) || true"""
+new = """    exes=$(find "$PROC_ROOT"/[0-9]*/exe -maxdepth 0 \\( -lname '*/qemu-system-*' -o -lname '*/addons/iol/bin/*' \\) 2>/dev/null) || true"""
+if old not in txt:
+    sys.stderr.write("pnetlab-ksm-tune.sh anchor not found\n")
+    sys.exit(1)
+out = txt.replace(old, new, 1)
+mode = os.stat(p).st_mode & 0o777
+tmp = f"{p}.tmp.{os.getpid()}"
+with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+    f.write(out)
+os.chmod(tmp, mode or 0o755)
+os.replace(tmp, p)
+PYKSM
+            if [ $? -eq 0 ]; then
+                systemctl restart pnetlab-ksm-idle.service >/dev/null 2>&1 || true
+                log_ok "Patched $KSM_TUNE_HOST to count IOL guests alongside QEMU."
+            else
+                log_warn "Failed patching $KSM_TUNE_HOST for IOL KSM idle gate"
+            fi
+        fi
+    fi
+fi
+
 # ----------------------------------------------------------------------------
 # [5/10] KVM Halt-Polling, Device Permissions & pnet-post-ovfstartup Hook
 # ----------------------------------------------------------------------------
@@ -693,6 +728,34 @@ if [ -e "$_nbin" ] || [ -e "$_nreal" ]; then
             log_warn "$_nreal contains wrapper script (recursive diversion avoided)"
         else
             sync_file /usr/local/bin/pnet-nsenter-wrapper "$_nbin" 0755
+        fi
+    fi
+fi
+
+# IOL wrapper for PR_SET_MEMORY_MERGE (KSM anonymous heap sharing across IOL routers/switches)
+sync_file "$SCRIPT_DIR/overlays/pnet-iol-wrapper" /usr/local/bin/pnet-iol-wrapper 0755
+_ibin="/opt/unetlab/wrappers/iol_wrapper"
+_ireal="/opt/unetlab/wrappers/iol_wrapper.real"
+if [ -e "$_ibin" ] || [ -e "$_ireal" ]; then
+    if ! grep -qF "$_ireal" < <(dpkg-divert --list "$_ibin" 2>/dev/null); then
+        if [ "$IS_DRYRUN" -eq 1 ]; then
+            log_drift "$_ibin is not diverted to $_ireal"
+        else
+            if [ -f "$_ireal" ] && grep -q '_PNET_IOL_WRAPPED' "$_ibin" 2>/dev/null; then
+                mv -f "$_ireal" "$_ibin"
+            fi
+            if grep -q '_PNET_IOL_WRAPPED' "$_ibin" 2>/dev/null && [ ! -f "$_ireal" ]; then
+                log_warn "$_ibin already holds wrapper with missing $_ireal — reinstall pnetlab-go"
+            else
+                dpkg-divert --local --add --rename --divert "$_ireal" "$_ibin" >/dev/null 2>&1 || log_warn "dpkg-divert failed for $_ibin"
+            fi
+        fi
+    fi
+    if [ -f "$_ireal" ]; then
+        if grep -q '_PNET_IOL_WRAPPED' "$_ireal" 2>/dev/null; then
+            log_warn "$_ireal contains wrapper script (recursive diversion avoided)"
+        else
+            sync_file /usr/local/bin/pnet-iol-wrapper "$_ibin" 0755
         fi
     fi
 fi
@@ -1019,7 +1082,7 @@ else:
         raise
     if os.path.exists(old_dst):
         shutil.rmtree(old_dst, ignore_errors=True)
-    for sub in ("apply-fixes.sh", "apply-optimizations.sh", "overlays/pnet-qemu-wrapper", "overlays/pnet-docker-wrapper", "overlays/pnet-nsenter-wrapper", "overlays/createdosdisk.sh", "overlays/createdosdisk_vios.sh", "overlays/iol-cmd.py", "overlays/config_vios.py", "overlays/config_viosl2.py", "overlays/config_asav.py", "overlays/config_vtedge.py", "overlays/config_c8000vcm.py", "overlays/config_csr1000v.py", "overlays/config_cat9kv.py", "scripts/sanitize-labs.py", "scripts/fix-ise-virtio.py", "scripts/compact-overlays.py", "scripts/optimize-templates.py", "scripts/vios_config_normalizer.py", "scripts/pnet-sat-orphan-cleanup.py", "scripts/pnet-ksm-burst.py", "scripts/setup-zram.sh", "system/pnet-azam-selfheal", "system/pnet-post-ovfstartup.sh", "system/pnet-rrsync", "system/99pnetlabclean/module-setup.sh"):
+    for sub in ("apply-fixes.sh", "apply-optimizations.sh", "overlays/pnet-qemu-wrapper", "overlays/pnet-docker-wrapper", "overlays/pnet-nsenter-wrapper", "overlays/pnet-iol-wrapper", "overlays/createdosdisk.sh", "overlays/createdosdisk_vios.sh", "overlays/iol-cmd.py", "overlays/config_vios.py", "overlays/config_viosl2.py", "overlays/config_asav.py", "overlays/config_vtedge.py", "overlays/config_c8000vcm.py", "overlays/config_csr1000v.py", "overlays/config_cat9kv.py", "scripts/sanitize-labs.py", "scripts/fix-ise-virtio.py", "scripts/compact-overlays.py", "scripts/optimize-templates.py", "scripts/vios_config_normalizer.py", "scripts/pnet-sat-orphan-cleanup.py", "scripts/pnet-ksm-burst.py", "scripts/setup-zram.sh", "system/pnet-azam-selfheal", "system/pnet-post-ovfstartup.sh", "system/pnet-rrsync", "system/99pnetlabclean/module-setup.sh"):
         p = os.path.join(dst, sub)
         if os.path.isfile(p):
             os.chmod(p, 0o755)

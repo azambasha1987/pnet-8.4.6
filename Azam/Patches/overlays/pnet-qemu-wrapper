@@ -132,12 +132,21 @@ _norm_opt() {
 # Pass 1: Classify node type, OS/appliance quirks, and existing flags
 IS_GRAPHICAL=0
 IS_WINDOWS=0
+IS_WINSERVER_BASE=0
+IS_WINSERVER_ROLE=0
 IS_VIOS_OR_L2=0
 IS_ASA=0
 IS_NXOS=0
 IS_ISE=0
 IS_FTD_OR_FMC=0
 IS_CAT9KV=0
+IS_BIGIP=0
+IS_CPSG=0
+IS_MERAKI=0
+IS_CSR=0
+IS_VSRX=0
+LINUX_PROFILE=""
+LINUX_CLI_NO_TABLET=0
 IS_LINUX_GUEST=0
 IS_SDWAN=0
 IS_CATMANAGER=0
@@ -161,8 +170,13 @@ HAS_DAEMONIZE=0
 HAS_USB_BUS=0
 HAS_AUDIO_FLAG=0
 HAS_CPU_ARG=0
+HAS_BIOS_ARG=0
+HAS_VGA_ARG=0
+HAS_RTC_ARG=0
+HAS_DISPLAY_ARG=0
 USES_USBDEVICE_TABLET=0
 MACHINE_SEEN=0
+MACHINE_IS_Q35=0
 NIC_COUNT=0
 
 _classify_token_identity() {
@@ -174,6 +188,16 @@ _classify_token_identity() {
     case "$tl" in
         *winserver*)
             SKIP_VIRTIO_NET=1
+            ;;
+    esac
+    case "$tl" in
+        */winserver-s2012-r2-x64/*|winserver-s2012-r2-x64/*)
+            IS_WINSERVER_BASE=1
+            ;;
+    esac
+    case "$tl" in
+        *winserver*adcs*|*winserver*interview*|*winserver*rootca*|*winserver*adds*|*winserver*domain*)
+            IS_WINSERVER_ROLE=1
             ;;
     esac
     case "$tl" in
@@ -201,6 +225,20 @@ _classify_token_identity() {
             IS_NXOS=1
             SKIP_VIRTIO_NET=1
             ;;
+        *bigip*)
+            IS_BIGIP=1
+            VIRTIO_NET_OPTIN=1
+            ;;
+        *cpsg*)
+            IS_CPSG=1
+            VIRTIO_NET_OPTIN=1
+            ;;
+        *meraki-vmx*|*meraki_vmx*|*/meraki*)
+            IS_MERAKI=1
+            IS_LINUX_GUEST=1
+            LINUX_CLI_NO_TABLET=1
+            VIRTIO_NET_OPTIN=1
+            ;;
         *arubacx*|*dellos10*|*vqfxpfe*|*xrv9k*)
             SKIP_VIRTIO_NET=1
             ;;
@@ -212,6 +250,7 @@ _classify_token_identity() {
             ;;
         *csr1000vng*|*catc1k*|*cat-sdwan-edge*|*csr8000v*|*isrv*)
             IS_SDWAN=1
+            IS_CSR=1
             IS_VMXNET3_VIRTIO=1
             VIRTIO_NET_OPTIN=1
             ;;
@@ -266,9 +305,36 @@ _classify_token_identity() {
             IS_LINUX_GUEST=1
             VIRTIO_NET_OPTIN=1
             ;;
-        *csr1000v*|*iosxrv*|*/xrv-*|*xrv_*|*veos*|*vsrx*|*/vmx[-_0-9.]*|*[-_]vmx[-_0-9.]*|*/vqfxre*|*[-_]vqfxre*|*ubuntu*|*debian*|*alpine*|*centos*|*rhel*|*rocky*|*alma*|*vyos*|*pfsense*|*opnsense*|*ostinato*)
+        *csr1000v*)
+            IS_CSR=1
             VIRTIO_NET_OPTIN=1
             ;;
+        *vsrx*)
+            IS_VSRX=1
+            VIRTIO_NET_OPTIN=1
+            ;;
+        *iosxrv*|*/xrv-*|*xrv_*|*veos*|*/vmx[-_0-9.]*|*[-_]vmx[-_0-9.]*|*/vqfxre*|*[-_]vqfxre*|*ubuntu*|*debian*|*alpine*|*centos*|*rhel*|*rocky*|*alma*|*vyos*|*pfsense*|*opnsense*|*ostinato*)
+            VIRTIO_NET_OPTIN=1
+            ;;
+    esac
+    # Per-image lean profiles for shared linux.yml images (verified live on R9-Master)
+    case "$tl" in
+        *linux-server-tcl*|*tcl-17*)
+            IS_LINUX_GUEST=1; LINUX_PROFILE="micro"; LINUX_CLI_NO_TABLET=1; VIRTIO_NET_OPTIN=1 ;;
+        *linux-alpine-base*|*alpine-base-*)
+            IS_LINUX_GUEST=1; LINUX_PROFILE="micro"; LINUX_CLI_NO_TABLET=1; VIRTIO_NET_OPTIN=1 ;;
+        *linux-alpine-wanem*|*alpine-wanem-*)
+            IS_LINUX_GUEST=1; LINUX_PROFILE="micro"; LINUX_CLI_NO_TABLET=1; VIRTIO_NET_OPTIN=1 ;;
+        *linux-alpine-trex*|*alpine-trex-*)
+            IS_LINUX_GUEST=1; LINUX_PROFILE="small"; LINUX_CLI_NO_TABLET=1; VIRTIO_NET_OPTIN=1 ;;
+        *linux-alpine-desktop*|*alpine-desktop-*)
+            IS_LINUX_GUEST=1; LINUX_PROFILE="desktop"; VIRTIO_NET_OPTIN=1 ;;
+        *linux-rxe-trixie*|*rxe-trixie-*)
+            IS_LINUX_GUEST=1; LINUX_PROFILE="small"; LINUX_CLI_NO_TABLET=1; VIRTIO_NET_OPTIN=1 ;;
+        *linux-ubuntu-24.04-server*|*noble-server-cloudimg*)
+            IS_LINUX_GUEST=1; LINUX_PROFILE="small"; LINUX_CLI_NO_TABLET=1; VIRTIO_NET_OPTIN=1 ;;
+        *linux-ubuntu-24.04-netops*)
+            IS_LINUX_GUEST=1; LINUX_PROFILE="netops"; LINUX_CLI_NO_TABLET=1; VIRTIO_NET_OPTIN=1 ;;
     esac
 }
 
@@ -290,6 +356,7 @@ for arg in "$@"; do
     narg_lc="${narg,,}"
 
     if [ "$prev" = "-display" ]; then
+        HAS_DISPLAY_ARG=1
         case "$arg_lc" in
             none|none,*) ;;
             *) IS_GRAPHICAL=1 ;;
@@ -302,6 +369,7 @@ for arg in "$@"; do
         continue
     elif [ "$prev" = "-machine" ] || [ "$prev" = "-M" ]; then
         MACHINE_SEEN=1
+        [[ "$arg_lc" == *"q35"* ]] && MACHINE_IS_Q35=1
         [[ "$arg_lc" == *"accel=tcg"* ]] && IS_TCG=1
         [[ "$arg_lc" =~ (^|,)(type=)?(none|isapc|microvm)(,|$) ]] && MACHINE_NON_PCI=1 && MACHINE_NO_HPET=1
         prev=""
@@ -321,8 +389,8 @@ for arg in "$@"; do
 
     case "$narg_lc" in
         -display) prev="-display" ;;
-        -display=none|-display=none,*) ;;
-        -display=*) IS_GRAPHICAL=1 ;;
+        -display=none|-display=none,*) HAS_DISPLAY_ARG=1 ;;
+        -display=*) HAS_DISPLAY_ARG=1; IS_GRAPHICAL=1 ;;
         -vnc|-vnc=*|-spice|-spice=*) IS_GRAPHICAL=1 ;;
         -nographic) HAS_NOGRAPHIC=1 ;;
         -no-kvm) IS_TCG=1 ;;
@@ -333,6 +401,7 @@ for arg in "$@"; do
         -machine=*|-M=*)
             MACHINE_SEEN=1
             mval="${narg_lc#*=}"
+            [[ "$mval" == *"q35"* ]] && MACHINE_IS_Q35=1
             [[ "$mval" == *"accel=tcg"* ]] && IS_TCG=1
             [[ "$mval" =~ (^|,)(type=)?(none|isapc|microvm)(,|$) ]] && MACHINE_NON_PCI=1 && MACHINE_NO_HPET=1
             ;;
@@ -346,6 +415,9 @@ for arg in "$@"; do
             HAS_USB_BUS=1 ;;
         -audiodev|-audiodev=*|-audio|-audio=*|-soundhw|-soundhw=*) HAS_AUDIO_FLAG=1 ;;
         -cpu|-cpu=*) HAS_CPU_ARG=1 ;;
+        -bios|-bios=*) HAS_BIOS_ARG=1 ;;
+        -vga|-vga=*) HAS_VGA_ARG=1 ;;
+        -rtc|-rtc=*) HAS_RTC_ARG=1 ;;
         *lost_tick_policy*) HAS_LOST_TICK=1 ;;
         *virtio-balloon*|*id=balloon0*) HAS_BALLOON=1 ;;
     esac
@@ -364,12 +436,13 @@ shopt -s nullglob
 for _yf in *.y*ml; do
     _classify_token_identity "/${_yf}"
 done
-if [ "$IS_VIOS_OR_L2" -eq 0 ] && [ "$IS_WINDOWS" -eq 0 ] && [ "$VIRTIO_NET_OPTIN" -eq 0 ]; then
+if { [ "$IS_VIOS_OR_L2" -eq 0 ] && [ "$IS_WINDOWS" -eq 0 ] && [ "$VIRTIO_NET_OPTIN" -eq 0 ]; } \
+   || { [ "$IS_WINDOWS" -eq 1 ] && [ "$IS_WINSERVER_BASE" -eq 0 ] && [ "$IS_WINSERVER_ROLE" -eq 0 ]; }; then
     for _qf in virtioa.qcow2 hda.qcow2 sataa.qcow2 scsia.qcow2 ide0.qcow2; do
         if [ -r "$_qf" ]; then
             _hdr=$(dd if="$_qf" bs=1024 count=1 2>/dev/null | LC_ALL=C tr -cd '[:print:]' | LC_ALL=C tr '[:upper:]' '[:lower:]')
             _classify_token_identity "/${_hdr}"
-            [ "$IS_VIOS_OR_L2" -eq 1 ] || [ "$IS_WINDOWS" -eq 1 ] || [ "$VIRTIO_NET_OPTIN" -eq 1 ] && break
+            [ "$IS_VIOS_OR_L2" -eq 1 ] || [ "$IS_WINSERVER_BASE" -eq 1 ] || [ "$IS_WINSERVER_ROLE" -eq 1 ] || [ "$VIRTIO_NET_OPTIN" -eq 1 ] && break
         fi
     done
 fi
@@ -534,7 +607,7 @@ _rewrite_balloon() {
     fi
     local slc="${spec,,}"
     if [ "$SUPPORTS_FREE_PAGE_REPORT" -eq 1 ] && [ "$SKIP_BALLOON" -eq 0 ] \
-       && { [ "$IS_ISE" -eq 1 ] || [ "$IS_FTD_OR_FMC" -eq 1 ] || [ "${IS_CAT9KV:-0}" -eq 1 ] || [ "${IS_LINUX_GUEST:-0}" -eq 1 ] || [ "$IS_SDWAN" -eq 1 ] || [ "${IS_WLC_OR_AP:-0}" -eq 1 ]; }; then
+       && { [ "$IS_ISE" -eq 1 ] || [ "$IS_FTD_OR_FMC" -eq 1 ] || [ "${IS_CAT9KV:-0}" -eq 1 ] || [ "${IS_LINUX_GUEST:-0}" -eq 1 ] || [ "$IS_SDWAN" -eq 1 ] || [ "${IS_WLC_OR_AP:-0}" -eq 1 ] || [ "${IS_BIGIP:-0}" -eq 1 ] || [ "${IS_CPSG:-0}" -eq 1 ] || [ "${IS_CSR:-0}" -eq 1 ] || [ "${IS_VSRX:-0}" -eq 1 ]; }; then
         if [[ "$slc" != *"free-page-reporting="* ]]; then
             spec="${spec},free-page-reporting=on"
         fi
@@ -578,11 +651,21 @@ _transform_cpu() {
             else
                 cpu="${cpu},+invtsc,migratable=no"
             fi
+        elif { [ "${IS_CSR:-0}" -eq 1 ] || [ "${IS_VSRX:-0}" -eq 1 ] || [ "${IS_BIGIP:-0}" -eq 1 ] || [ "${IS_CPSG:-0}" -eq 1 ] || [ "${IS_NXOS:-0}" -eq 1 ]; } \
+             && [[ "$clc" == "nehalem" || "$clc" == nehalem,* || "$clc" == "qemu64" || "$clc" == qemu64,* ]]; then
+            # Upgrade legacy emulated CPU models on verified KVM appliances (CSR1000vng -18% boot time, vSRXng, BIG-IP, CPSG, NX-OSv9k)
+            cpu="host,+invtsc,migratable=no"
+            clc="${cpu,,}"
         fi
         # Ensure Hyper-V enlightenments for any x86 KVM Windows CPU model (host/max/Skylake-Server/EPYC)
-        if [ "${IS_WINDOWS:-0}" -eq 1 ] \
-           && [[ "$clc" != *"hv_time"* && "$clc" != *"hv_relaxed"* ]]; then
-            cpu="${cpu},hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time,hv_vpindex,hv_synic,hv_stimer"
+        if [ "${IS_WINDOWS:-0}" -eq 1 ]; then
+            if [[ "$clc" != *"hv_time"* && "$clc" != *"hv_relaxed"* ]]; then
+                cpu="${cpu},hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time,hv_vpindex,hv_synic,hv_stimer,hv_reset,hv_runtime,hv_tlbflush,hv_ipi,hv_frequencies"
+            else
+                for _hvf in hv_reset hv_runtime hv_tlbflush hv_ipi hv_frequencies; do
+                    [[ "$clc" != *"${_hvf}"* ]] && cpu="${cpu},${_hvf}"
+                done
+            fi
         fi
     fi
     printf '%s' "$cpu"
@@ -590,7 +673,23 @@ _transform_cpu() {
 
 _transform_smp() {
     local smp="$1"
+    if { [ "$LINUX_PROFILE" = "micro" ] || [ "$LINUX_PROFILE" = "small" ] || [ "$LINUX_PROFILE" = "desktop" ]; } && [ "${PNET_KEEP_LINUX_RAM:-0}" != "1" ]; then
+        if [[ "$smp" =~ ^(2|cpus=2(,.*)?)$ ]]; then
+            printf 'cpus=1,sockets=1,cores=1,threads=1'
+            return 0
+        fi
+    elif [ "${IS_BIGIP:-0}" -eq 1 ] && [ "${PNET_KEEP_BIGIP_RAM:-0}" != "1" ]; then
+        # F5 BIG-IP 16.0.1 VE boots cleanly in 2048 MB / 1 vCPU (~514 MB RSS, ~2% idle CPU)
+        if [[ "$smp" =~ ^(2|cpus=2(,.*)?)$ ]]; then
+            printf 'cpus=1,sockets=1,cores=1,threads=1'
+            return 0
+        fi
+    fi
     if [[ "$smp" =~ ^([0-9]+)$ ]]; then
+        local cpus="${BASH_REMATCH[1]}"
+        smp="cpus=${cpus},sockets=1,cores=${cpus},threads=1"
+    elif [[ "$smp" =~ ^cpus=([0-9]+)(,sockets=1)?$ ]]; then
+        # pnetlab-execd emits `-smp cpus=N,sockets=1` without `cores=N` (QEMU 10.x treats that as N sockets or invalid!).
         local cpus="${BASH_REMATCH[1]}"
         smp="cpus=${cpus},sockets=1,cores=${cpus},threads=1"
     elif [[ "$smp" =~ cpus=([0-9]+) ]] && [[ ! "$smp" =~ (sockets|cores|threads|dies|clusters|maxcpus)= ]]; then
@@ -608,8 +707,20 @@ _transform_ram() {
             return 0
         fi
     elif [ "$IS_NXOS" -eq 1 ] && [ "${PNET_KEEP_NXOS_RAM:-0}" != "1" ]; then
-        if [[ "$mem" =~ ^([0-9]+)[mM]?$ ]] && [ "${BASH_REMATCH[1]}" -ge 6144 ] && [ "${BASH_REMATCH[1]}" -le 10240 ]; then
-            printf '5120'
+        # NX-OSv 10.6.2.F triggers CRITICAL 92% memory alert at 5120 MB; normalize default 5120/8192..10240 MB -> 6144 MB
+        if [[ "$mem" =~ ^([0-9]+)[mM]?$ ]] && { [ "${BASH_REMATCH[1]}" -eq 5120 ] || { [ "${BASH_REMATCH[1]}" -ge 8192 ] && [ "${BASH_REMATCH[1]}" -le 10240 ]; }; }; then
+            printf '6144'
+            return 0
+        fi
+    elif [ "${IS_BIGIP:-0}" -eq 1 ] && [ "${PNET_KEEP_BIGIP_RAM:-0}" != "1" ]; then
+        if [[ "$mem" =~ ^([0-9]+)[mM]?$ ]] && [ "${BASH_REMATCH[1]}" -eq 4096 ]; then
+            printf '2048'
+            return 0
+        fi
+    elif [ "${IS_WINSERVER_BASE:-0}" -eq 1 ] && [ "${IS_WINSERVER_ROLE:-0}" -eq 0 ] && [ "${PNET_KEEP_WINSERVER_RAM:-0}" != "1" ]; then
+        # Base Server 2012 R2 (non-ADCS/non-interview) runs cleanly at 2048 MB (2.95% CPU); role images stay 4096 MB
+        if [[ "$mem" =~ ^([0-9]+)[mM]?$ ]] && [ "${BASH_REMATCH[1]}" -eq 4096 ]; then
+            printf '2048'
             return 0
         fi
     elif [ "${IS_CATMANAGER:-0}" -eq 1 ] && [ "${PNET_KEEP_SDWAN_RAM:-0}" != "1" ]; then
@@ -646,6 +757,21 @@ _transform_ram() {
             printf '2048'
             return 0
         fi
+    elif [ "${IS_CPSG:-0}" -eq 1 ] && [ "${PNET_KEEP_CPSG_RAM:-0}" != "1" ]; then
+        # Check Point R81.20 addon cpsg.yml ships ram=4096 / cpu=2 (saves 2 GB vs stock 6144 MB template)
+        if [[ "$mem" =~ ^([0-9]+)[mM]?$ ]] && [ "${BASH_REMATCH[1]}" -eq 6144 ]; then
+            printf '4096'
+            return 0
+        fi
+    elif [ "${PNET_KEEP_LINUX_RAM:-0}" != "1" ]; then
+        # Per-image lean defaults when using shared linux.yml default 2048 MB (custom RAM sizes stay untouched)
+        if [ "$LINUX_PROFILE" = "micro" ] && [[ "$mem" =~ ^2048[mM]?$ ]]; then
+            printf '512'
+            return 0
+        elif { [ "$LINUX_PROFILE" = "small" ] || [ "$LINUX_PROFILE" = "desktop" ]; } && [[ "$mem" =~ ^2048[mM]?$ ]]; then
+            printf '1024'
+            return 0
+        fi
     fi
     printf '%s' "$mem"
 }
@@ -653,6 +779,9 @@ _transform_ram() {
 # Pass 2: Transform arguments cleanly (preserving option semantics across - and --)
 ARGS=()
 USB_BUS_ENSURED=$HAS_USB_BUS
+MERAKI_DRIVE_DONE=0
+MERAKI_BUS="pci.0"
+[ "$MACHINE_IS_Q35" -eq 1 ] && MERAKI_BUS="pcie.0"
 while [ $# -gt 0 ]; do
     nopt=$(_norm_opt "$1")
     case "$nopt" in
@@ -712,8 +841,13 @@ while [ $# -gt 0 ]; do
             ;;
         -vga)
             if [ $# -ge 2 ]; then
-                if [ "$NODE_TYPE" = "headless" ]; then
+                if [ "$IS_BIGIP" -eq 1 ]; then
+                    # BIG-IP 16.0.1 legacy GRUB splashimage hangs at 100% CPU with -vga none
+                    ARGS+=("-vga" "std")
+                elif [ "$NODE_TYPE" = "headless" ]; then
                     ARGS+=("-vga" "none")
+                elif [ "$LINUX_PROFILE" = "desktop" ] && [ "${2,,}" = "std" ]; then
+                    ARGS+=("-vga" "virtio")
                 else
                     ARGS+=("-vga" "$2")
                 fi
@@ -724,8 +858,34 @@ while [ $# -gt 0 ]; do
             fi
             ;;
         -vga=*)
-            if [ "$NODE_TYPE" = "headless" ]; then
+            if [ "$IS_BIGIP" -eq 1 ]; then
+                ARGS+=("-vga=std")
+            elif [ "$NODE_TYPE" = "headless" ]; then
                 ARGS+=("-vga=none")
+            elif [ "$LINUX_PROFILE" = "desktop" ] && [ "${nopt,,}" = "-vga=std" ]; then
+                ARGS+=("-vga=virtio")
+            else
+                ARGS+=("$1")
+            fi
+            shift
+            ;;
+        -rtc)
+            if [ $# -ge 2 ]; then
+                if [ "$IS_CPSG" -eq 1 ] && [[ "${2,,}" == "base=utc"* ]]; then
+                    # Preserve Check Point R81.20 bundled 30-day eval license window (26Feb2023)
+                    ARGS+=("-rtc" "base=2022-12-31")
+                else
+                    ARGS+=("-rtc" "$2")
+                fi
+                shift 2
+            else
+                ARGS+=("$1")
+                shift
+            fi
+            ;;
+        -rtc=*)
+            if [ "$IS_CPSG" -eq 1 ] && [[ "${nopt,,}" == "-rtc=base=utc"* ]]; then
+                ARGS+=("-rtc=base=2022-12-31")
             else
                 ARGS+=("$1")
             fi
@@ -759,7 +919,18 @@ while [ $# -gt 0 ]; do
             ;;
         -drive)
             if [ $# -ge 2 ]; then
-                ARGS+=("-drive" "$(_transform_drive "$2")")
+                _drv_t="$(_transform_drive "$2")"
+                _drv_lc="${_drv_t,,}"
+                if [ "$IS_MERAKI" -eq 1 ] && [ "$MERAKI_DRIVE_DONE" -eq 0 ] \
+                   && [[ "$_drv_lc" =~ (^|,)if=virtio(,|$) ]] \
+                   && [[ "$_drv_lc" != *"media=cdrom"* ]] && [[ "$_drv_lc" != *".iso"* ]]; then
+                    # Meraki vMX U-Boot EFI executes `scsi scan` and requires AHCI/SATA (non-io_uring)
+                    _mdrv=$(printf '%s' "$_drv_t" | sed -E 's/(^|,)if=virtio(,|$)/\1if=none,id=meraki_d0\2/gi; s/(^|,)(bus|unit|index|aio)=[^,]+//gi; s/,,+/,/g; s/^,//; s/,$//')
+                    ARGS+=("-device" "ich9-ahci,id=ahci0,bus=${MERAKI_BUS}" "-drive" "$_mdrv" "-device" "ide-hd,bus=ahci0.0,drive=meraki_d0,bootindex=1")
+                    MERAKI_DRIVE_DONE=1
+                else
+                    ARGS+=("-drive" "$_drv_t")
+                fi
                 shift 2
             else
                 ARGS+=("$1")
@@ -767,7 +938,17 @@ while [ $# -gt 0 ]; do
             fi
             ;;
         -drive=*)
-            ARGS+=("-drive=$(_transform_drive "${nopt#*=}")")
+            _drv_t="$(_transform_drive "${nopt#*=}")"
+            _drv_lc="${_drv_t,,}"
+            if [ "$IS_MERAKI" -eq 1 ] && [ "$MERAKI_DRIVE_DONE" -eq 0 ] \
+               && [[ "$_drv_lc" =~ (^|,)if=virtio(,|$) ]] \
+               && [[ "$_drv_lc" != *"media=cdrom"* ]] && [[ "$_drv_lc" != *".iso"* ]]; then
+                _mdrv=$(printf '%s' "$_drv_t" | sed -E 's/(^|,)if=virtio(,|$)/\1if=none,id=meraki_d0\2/gi; s/(^|,)(bus|unit|index|aio)=[^,]+//gi; s/,,+/,/g; s/^,//; s/,$//')
+                ARGS+=("-device" "ich9-ahci,id=ahci0,bus=${MERAKI_BUS}" "-drive=${_mdrv}" "-device" "ide-hd,bus=ahci0.0,drive=meraki_d0,bootindex=1")
+                MERAKI_DRIVE_DONE=1
+            else
+                ARGS+=("-drive=${_drv_t}")
+            fi
             shift
             ;;
         -netdev)
@@ -800,7 +981,7 @@ while [ $# -gt 0 ]; do
             if [ $# -ge 2 ]; then
                 dev_lc="${2,,}"
                 if [[ "$dev_lc" == "usb-tablet" || "$dev_lc" == usb-tablet,* ]]; then
-                    if [ "$NODE_TYPE" = "graphical" ]; then
+                    if [ "$NODE_TYPE" = "graphical" ] && [ "$LINUX_CLI_NO_TABLET" -eq 0 ]; then
                         if [ "$USB_BUS_ENSURED" -eq 0 ] && [[ "$dev_lc" != *"bus="* ]]; then
                             ARGS+=("-usb")
                             USB_BUS_ENSURED=1
@@ -824,7 +1005,7 @@ while [ $# -gt 0 ]; do
             DEV_VAL="${nopt#*=}"
             dev_lc="${DEV_VAL,,}"
             if [[ "$dev_lc" == "usb-tablet" || "$dev_lc" == usb-tablet,* ]]; then
-                if [ "$NODE_TYPE" = "graphical" ]; then
+                if [ "$NODE_TYPE" = "graphical" ] && [ "$LINUX_CLI_NO_TABLET" -eq 0 ]; then
                     if [ "$USB_BUS_ENSURED" -eq 0 ] && [[ "$dev_lc" != *"bus="* ]]; then
                         ARGS+=("-usb")
                         USB_BUS_ENSURED=1
@@ -844,7 +1025,7 @@ while [ $# -gt 0 ]; do
             if [ $# -ge 2 ]; then
                 ud_lc="${2,,}"
                 if [ "$ud_lc" = "tablet" ] || [ "$ud_lc" = "usb-tablet" ]; then
-                    if [ "$NODE_TYPE" = "graphical" ]; then
+                    if [ "$NODE_TYPE" = "graphical" ] && [ "$LINUX_CLI_NO_TABLET" -eq 0 ]; then
                         # Keep -usbdevice tablet directly so QEMU creates an implicit USB bus if absent
                         ARGS+=("-usbdevice" "$2")
                     fi
@@ -861,7 +1042,7 @@ while [ $# -gt 0 ]; do
             VAL="${nopt#*=}"
             ud_lc="${VAL,,}"
             if [ "$ud_lc" = "tablet" ] || [ "$ud_lc" = "usb-tablet" ]; then
-                if [ "$NODE_TYPE" = "graphical" ]; then
+                if [ "$NODE_TYPE" = "graphical" ] && [ "$LINUX_CLI_NO_TABLET" -eq 0 ]; then
                     ARGS+=("-usbdevice=${VAL}")
                 fi
             else
@@ -870,7 +1051,7 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         -usb)
-            if [ "$NODE_TYPE" = "graphical" ] || [ "$USES_USBDEVICE_TABLET" -eq 1 ]; then
+            if [ "$LINUX_CLI_NO_TABLET" -eq 0 ] && { [ "$NODE_TYPE" = "graphical" ] || [ "$USES_USBDEVICE_TABLET" -eq 1 ]; }; then
                 ARGS+=("-usb")
             fi
             shift
@@ -884,8 +1065,18 @@ done
 
 # Pass 3: Inject safe optimization primitives when supported
 if [ "$IS_X86" -eq 1 ]; then
-    if { [ "$IS_ISE" -eq 1 ] || [ "${IS_CAT9KV:-0}" -eq 1 ] || [ "${IS_LINUX_GUEST:-0}" -eq 1 ] || [ "$IS_SDWAN" -eq 1 ] || [ "${IS_WLC_OR_AP:-0}" -eq 1 ]; } && [ "$HAS_CPU_ARG" -eq 0 ] && [ "$HAS_KVM" -eq 1 ] && [ "$IS_TCG" -eq 0 ]; then
+    if { [ "$IS_ISE" -eq 1 ] || [ "${IS_CAT9KV:-0}" -eq 1 ] || [ "${IS_LINUX_GUEST:-0}" -eq 1 ] || [ "$IS_SDWAN" -eq 1 ] || [ "${IS_WLC_OR_AP:-0}" -eq 1 ] || [ "${IS_BIGIP:-0}" -eq 1 ] || [ "${IS_CPSG:-0}" -eq 1 ] || [ "${IS_NXOS:-0}" -eq 1 ]; } && [ "$HAS_CPU_ARG" -eq 0 ] && [ "$HAS_KVM" -eq 1 ] && [ "$IS_TCG" -eq 0 ]; then
         ARGS+=("-cpu" "host,+invtsc,migratable=no")
+    fi
+    if [ "$IS_MERAKI" -eq 1 ] && [ "$HAS_BIOS_ARG" -eq 0 ] && [ -r /opt/qemu/share/qemu/OVMF.fd ]; then
+        ARGS+=("-bios" "/opt/qemu/share/qemu/OVMF.fd")
+    fi
+    if [ "$IS_BIGIP" -eq 1 ] && [ "$HAS_VGA_ARG" -eq 0 ]; then
+        ARGS+=("-vga" "std")
+        [ "$NODE_TYPE" = "headless" ] && [ "$HAS_DISPLAY_ARG" -eq 0 ] && ARGS+=("-display" "none")
+    fi
+    if [ "$IS_CPSG" -eq 1 ] && [ "$HAS_RTC_ARG" -eq 0 ]; then
+        ARGS+=("-rtc" "base=2022-12-31")
     fi
     if [ "$MACHINE_SEEN" -eq 0 ] && [ "$SUPPORTS_HPET_PROP" -eq 1 ] && [ "$MACHINE_NO_HPET" -eq 0 ]; then
         ARGS+=("-machine" "hpet=off")

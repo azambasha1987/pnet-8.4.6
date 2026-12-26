@@ -1,0 +1,56 @@
+#!/bin/bash
+# ==============================================================================
+# PNET-GO IOL KSM Memory-Merge Wrapper
+# Enables Linux PR_SET_MEMORY_MERGE (via ksm_merge_exec) on iol_wrapper so
+# forked/exec'd x86_64 IOL router/switch processes share anonymous heap pages
+# through KSM, and triggers pnet-ksm-burst for rapid boot-time convergence.
+# ==============================================================================
+
+PROG="$(basename "$0")"
+SELF_PATH="$0"
+[[ "$SELF_PATH" == */* ]] || SELF_PATH="$(command -v -- "$0" 2>/dev/null || printf '/opt/unetlab/wrappers/%s' "$PROG")"
+SELF_REAL="$(readlink -f "$SELF_PATH" 2>/dev/null || printf '%s' "$SELF_PATH")"
+BIN_DIR="$(dirname "$SELF_PATH")"
+
+if [ -n "${_PNET_IOL_WRAPPED:-}" ]; then
+    for cand in "${BIN_DIR}/${PROG}.real" "/opt/unetlab/wrappers/${PROG}.real"; do
+        if [ -x "$cand" ] && [ ! -d "$cand" ]; then
+            cand_real="$(readlink -f "$cand" 2>/dev/null || printf '%s' "$cand")"
+            if [ "$cand_real" != "$SELF_REAL" ]; then
+                exec "$cand" "$@"
+            fi
+        fi
+    done
+    printf 'pnet-iol-wrapper: real binary not found for nested invocation of %s\n' "$PROG" >&2
+    exit 127
+fi
+
+REAL_BIN=""
+for cand in "${BIN_DIR}/${PROG}.real" "/opt/unetlab/wrappers/${PROG}.real"; do
+    if [ -x "$cand" ] && [ ! -d "$cand" ]; then
+        cand_real="$(readlink -f "$cand" 2>/dev/null || printf '%s' "$cand")"
+        if [ "$cand_real" != "$SELF_REAL" ]; then
+            REAL_BIN="$cand"
+            break
+        fi
+    fi
+done
+
+if [ -z "$REAL_BIN" ]; then
+    printf 'pnet-iol-wrapper: real binary not found or recursive loop avoided for %s\n' "$PROG" >&2
+    exit 127
+fi
+
+export _PNET_IOL_WRAPPED=1
+
+# Pass through cleanly when KSM merge is disabled or already inherited
+KSM_WRAPPER="/opt/unetlab/wrappers/ksm_merge_exec"
+if [ -x "$KSM_WRAPPER" ] && [ ! -f /opt/unetlab/wrappers/.ksm_merge_off ]; then
+    if [ -w /run/pnetlab/ksm-burst/trigger ]; then
+        printf '1\n' > /run/pnetlab/ksm-burst/trigger 2>/dev/null || true
+    fi
+    if ! grep -qE '^VmFlags:.*\bmg\b' /proc/self/smaps 2>/dev/null; then
+        exec "$KSM_WRAPPER" "$REAL_BIN" "$@"
+    fi
+fi
+exec "$REAL_BIN" "$@"

@@ -35,7 +35,7 @@ VIRTIO_CAPABLE_TEMPLATES = {
     "silveredge", "silverorch", "128t",
     "cat9kv", "cat9kvq200", "cat9kvuadp", "ise",
     "cvap", "cwificlient", "wificlient", "wifiap", "wifista",
-    "xrv", "veos", "vsrx", "vsrxng",
+    "xrv", "veos", "vsrx", "vsrxng", "bigip", "cpsg",
     "vmx", "vqfxre", "linux", "ostinato", "pfsense", "vyos",
 }
 
@@ -52,12 +52,12 @@ UNSET_NIC_TO_VIRTIO_TEMPLATES = {"ise", "catvedge", "vtedge", "128t"}
 # virtio-net-pci is healed back to e1000 unconditionally.
 VIOS_NIC_TEMPLATES = {"vios", "viosl2", "winserver"}
 CAT8K_MIN_RAM_TEMPLATES = {"catc8k", "c8000v", "c8000vcm", "catalyst8000v"}
-UNTHROTTLE_MANAGER_TEMPLATES = {"catmanager", "c9800cl", "cat9kv", "cat9kvuadp", "cat9kvq200", "ise"}
+UNTHROTTLE_MANAGER_TEMPLATES = {"catmanager", "c9800cl", "cat9kv", "cat9kvuadp", "cat9kvq200", "ise", "nxosv9k", "vsrxng", "fmc7", "ftd7"}
 WLC_WIFI_CPU_TEMPLATES = {"c9800cl", "vwlc", "cvap", "cvapvw", "cwificlient", "wificlient", "wifiap", "wifista", "cat9kv", "cat9kvuadp", "cat9kvq200"}
 
 # Cache schema version: bump whenever sanitize_unl_file gains new in-place heals
-# (v14: Bug 15 stale Master tmp dir cleanup for stopped Satellite-placed nodes).
-SANITIZER_VERSION = 14
+# (v15: BIG-IP -vga std guard, CPSG 4096/2 + -rtc base=2022-12-31, BIG-IP/CPSG virtio-net-pci, NX-OS/CSR/vSRX host+invtsc).
+SANITIZER_VERSION = 15
 
 LOCK_FILE = "/run/lock/pnet-lab-sanitizer.lock"
 CACHE_FILE = "/var/cache/pnetlab/sanitizer_cache.json"
@@ -601,6 +601,29 @@ def sanitize_unl_file(unl_path, upgrade_nic=True, backup_root=BACKUP_ROOT):
                     node.set("cpu", "1")
                     modified = True
                     changes_in_file += 1
+            elif template == "cpsg":
+                if (node.get("ram") or "").strip() == "6144":
+                    node.set("ram", "4096")
+                    modified = True
+                    changes_in_file += 1
+                if (node.get("cpu") or "").strip() == "4":
+                    node.set("cpu", "2")
+                    modified = True
+                    changes_in_file += 1
+            elif template == "bigip":
+                if (node.get("ram") or "").strip() == "4096":
+                    node.set("ram", "2048")
+                    modified = True
+                    changes_in_file += 1
+                if (node.get("cpu") or "").strip() == "2":
+                    node.set("cpu", "1")
+                    modified = True
+                    changes_in_file += 1
+            elif template == "nxosv9k":
+                if (node.get("ram") or "").strip() == "5120":
+                    node.set("ram", "6144")
+                    modified = True
+                    changes_in_file += 1
 
             if template in VIOS_NIC_TEMPLATES:
                 try:
@@ -676,13 +699,23 @@ def sanitize_unl_file(unl_path, upgrade_nic=True, backup_root=BACKUP_ROOT):
                 new_opts = re.sub(r"(?:^|\s)-no-hpet(?=\s|$)", " ", new_opts).strip()
 
             if not is_graphical and console in ("telnet", "serial"):
-                if "-vga std" in new_opts or "-vga cirrus" in new_opts:
+                if template == "bigip":
+                    if "-vga none" in new_opts or "-vga cirrus" in new_opts:
+                        new_opts = re.sub(r"-vga\s+(?:none|cirrus)", "-vga std", new_opts)
+                    if new_opts and "-vga" not in new_opts:
+                        new_opts += " -vga std"
+                elif "-vga std" in new_opts or "-vga cirrus" in new_opts:
                     new_opts = re.sub(r"-vga\s+(std|cirrus)", "-vga none", new_opts)
                 if new_opts:
                     if "-nographic" not in new_opts:
                         new_opts += " -nographic"
                     if "-vga" not in new_opts:
                         new_opts += " -vga none"
+            if template == "cpsg" and new_opts:
+                if re.search(r"-rtc\s+base=utc\b", new_opts, re.IGNORECASE):
+                    new_opts = re.sub(r"-rtc\s+base=utc\b", "-rtc base=2022-12-31", new_opts, flags=re.IGNORECASE)
+                elif "-rtc" not in new_opts:
+                    new_opts += " -rtc base=2022-12-31"
 
             if new_opts:
                 # Deduplicate repeated -cpu flags (e.g. upstream vtmgmt/vtsmart/vtbond/vtedge/catvedge `-cpu host ... -cpu host`)

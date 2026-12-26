@@ -25,16 +25,18 @@ _QEMU_OPTS_BLK_RE = re.compile(
     re.MULTILINE,
 )
 _NO_BALLOON_TEMPLATES = {"asa", "asav", "pix", "vios", "viosl2", "nxosv9k"}
+_KEEP_VGA_STD_TEMPLATES = {"bigip"}
 _HEADLESS_MIGRATE_TEMPLATES = {"ise", "fmc7", "ftd7"}
 _GRAPHICAL_TUNE_TEMPLATES = {"win", "win10", "win11", "winserver", "silverorch", "versadir", "cwificlient", "wificlient", "linux"}
 _CPU_INJECT_TEMPLATES = {
-    "ise", "fmc7", "ftd7", "asav",
+    "ise", "fmc7", "ftd7", "asav", "nxosv9k", "bigip", "cpsg", "csr1000vng", "vsrxng",
     "cat9kv", "cat9kvuadp", "cat9kvq200",
     "catmanager", "catcontrol", "catvalid",
     "silveredge", "silverorch",
     "c9800cl", "vwlc", "cvap", "cvapvw", "cwificlient", "wificlient", "wifiap", "wifista",
     "linux",
 }
+_CPU_UPGRADE_LEGACY_TEMPLATES = {"csr1000vng", "vsrxng", "bigip", "cpsg", "nxosv9k"}
 _WLC_WIFI_TEMPLATES = {
     "c9800cl", "vwlc", "cvap", "cvapvw",
     "cwificlient", "wificlient", "wifiap", "wifista",
@@ -131,7 +133,7 @@ def _tokenize_cli_preserve_quotes(cmd_str):
     return tokens
 
 
-def _augment_cpu_val(cpu_val, is_x86, is_tcg, is_windows):
+def _augment_cpu_val(cpu_val, is_x86, is_tcg, is_windows, tmpl_lc=""):
     """Append +invtsc (non-Windows) or Hyper-V enlightenments (Windows) to KVM CPU specs."""
     if not is_x86 or is_tcg:
         return cpu_val
@@ -140,13 +142,25 @@ def _augment_cpu_val(cpu_val, is_x86, is_tcg, is_windows):
     cpu_lc = cpu_val.lower()
     if "help" in cpu_lc:
         return cpu_val
+    if (
+        tmpl_lc in _CPU_UPGRADE_LEGACY_TEMPLATES
+        and not is_windows
+        and (cpu_lc == "nehalem" or cpu_lc.startswith("nehalem,") or cpu_lc == "qemu64" or cpu_lc.startswith("qemu64,"))
+    ):
+        return "host,+invtsc,migratable=no"
     is_host = cpu_lc == "host" or cpu_lc.startswith("host,")
     if is_host and not is_windows and "+invtsc" not in cpu_lc and "invtsc=on" not in cpu_lc:
         extra = "+invtsc" if "migratable=" in cpu_lc else "+invtsc,migratable=no"
         cpu_val = f"{cpu_val},{extra}"
         cpu_lc = cpu_val.lower()
-    if is_windows and "hv_time" not in cpu_lc and "hv_relaxed" not in cpu_lc:
-        cpu_val = f"{cpu_val},hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time,hv_vpindex,hv_synic,hv_stimer"
+    if is_windows:
+        if "hv_time" not in cpu_lc and "hv_relaxed" not in cpu_lc:
+            cpu_val = f"{cpu_val},hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time,hv_vpindex,hv_synic,hv_stimer,hv_reset,hv_runtime,hv_tlbflush,hv_ipi,hv_frequencies"
+        else:
+            for hvf in ("hv_reset", "hv_runtime", "hv_tlbflush", "hv_ipi", "hv_frequencies"):
+                if hvf not in cpu_lc:
+                    cpu_val = f"{cpu_val},{hvf}"
+                    cpu_lc = cpu_val.lower()
     return cpu_val
 
 
@@ -183,9 +197,46 @@ def _rewrite_qemu_options(opts, tmpl_base, is_x86, full_text, is_graphical_keep=
                 i += 1
                 continue
             if tok_lc == "-vga" and nxt in ("std", "cirrus"):
+                if tmpl_lc in _KEEP_VGA_STD_TEMPLATES:
+                    cleaned.extend(["-vga", "std"])
                 i += 2
                 continue
             if tok_lc in ("-vga=std", "-vga=cirrus"):
+                if tmpl_lc in _KEEP_VGA_STD_TEMPLATES:
+                    cleaned.append("-vga=std")
+                i += 1
+                continue
+            if tok_lc == "-vga" and nxt == "none" and tmpl_lc in _KEEP_VGA_STD_TEMPLATES:
+                cleaned.extend(["-vga", "std"])
+                i += 2
+                continue
+            if tok_lc == "-vga=none" and tmpl_lc in _KEEP_VGA_STD_TEMPLATES:
+                cleaned.append("-vga=std")
+                i += 1
+                continue
+        elif tmpl_lc in ("win", "winserver"):
+            if tok_lc == "-vga" and nxt == "std":
+                cleaned.extend(["-vga", "qxl"])
+                i += 2
+                continue
+            if tok_lc == "-vga=std":
+                cleaned.append("-vga=qxl")
+                i += 1
+                continue
+            if tok_lc == "-device" and nxt == "qemu-xhci":
+                i += 2
+                continue
+            if tok_lc == "-device" and nxt == "usb-tablet":
+                cleaned.extend(["-usbdevice", "tablet"])
+                i += 2
+                continue
+        if tmpl_lc == "cpsg":
+            if tok_lc == "-rtc" and nxt.startswith("base=utc"):
+                cleaned.extend(["-rtc", "base=2022-12-31"])
+                i += 2
+                continue
+            if tok_lc.startswith("-rtc=base=utc"):
+                cleaned.append("-rtc=base=2022-12-31")
                 i += 1
                 continue
         if tok_lc == "-no-hpet":
@@ -200,7 +251,7 @@ def _rewrite_qemu_options(opts, tmpl_base, is_x86, full_text, is_graphical_keep=
         if tok_lc == "-machine" or tok == "-M":
             if i + 1 < len(tokens):
                 mval = tokens[i + 1]
-                if tmpl_lc in _HEADLESS_MIGRATE_TEMPLATES or tmpl_lc == "asav":
+                if tmpl_lc in _HEADLESS_MIGRATE_TEMPLATES or tmpl_lc in ("asav", "bigip", "cpsg", "csr1000vng", "vsrxng"):
                     mval = re.sub(r"(^|,|type=)pc-q35-[0-4]\.[0-9]+(?:\.[0-9]+)?(,|$)", r"\1q35\2", mval)
                     mval = re.sub(r"(^|,|type=)pc(?:-i440fx)?-[0-4]\.[0-9]+(?:\.[0-9]+)?(,|$)", r"\1pc\2", mval)
                 if tmpl_lc == "cips" and "accel=" not in mval.lower() and not any(t.lower() == "-enable-kvm" for t in tokens):
@@ -213,7 +264,7 @@ def _rewrite_qemu_options(opts, tmpl_base, is_x86, full_text, is_graphical_keep=
                 continue
         if tok_lc.startswith("-machine=") or tok.startswith("-M="):
             flag, mval = tok.split("=", 1)
-            if tmpl_lc in _HEADLESS_MIGRATE_TEMPLATES or tmpl_lc == "asav":
+            if tmpl_lc in _HEADLESS_MIGRATE_TEMPLATES or tmpl_lc in ("asav", "bigip", "cpsg", "csr1000vng", "vsrxng"):
                 mval = re.sub(r"(^|,|type=)pc-q35-[0-4]\.[0-9]+(?:\.[0-9]+)?(,|$)", r"\1q35\2", mval)
                 mval = re.sub(r"(^|,|type=)pc(?:-i440fx)?-[0-4]\.[0-9]+(?:\.[0-9]+)?(,|$)", r"\1pc\2", mval)
             mval = re.sub(r"(^|,)svm=(?:on|off)(,|$)", r"\1\2", mval, flags=re.IGNORECASE)
@@ -250,7 +301,7 @@ def _rewrite_qemu_options(opts, tmpl_base, is_x86, full_text, is_graphical_keep=
                 i += 2
                 continue
             seen_cpu = True
-            cleaned.extend([tok, _augment_cpu_val(tokens[i + 1], is_x86, is_tcg, is_windows)])
+            cleaned.extend([tok, _augment_cpu_val(tokens[i + 1], is_x86, is_tcg, is_windows, tmpl_lc)])
             i += 2
             continue
         if tok_lc.startswith("-cpu="):
@@ -258,7 +309,7 @@ def _rewrite_qemu_options(opts, tmpl_base, is_x86, full_text, is_graphical_keep=
                 i += 1
                 continue
             seen_cpu = True
-            cpu_val = _augment_cpu_val(tok.split("=", 1)[1], is_x86, is_tcg, is_windows)
+            cpu_val = _augment_cpu_val(tok.split("=", 1)[1], is_x86, is_tcg, is_windows, tmpl_lc)
             cleaned.append(f"-cpu={cpu_val}")
             i += 1
             continue
@@ -273,9 +324,11 @@ def _rewrite_qemu_options(opts, tmpl_base, is_x86, full_text, is_graphical_keep=
 
     if not is_graphical_keep:
         if not has_vga:
-            cleaned.extend(["-vga", "none"])
+            cleaned.extend(["-vga", "std" if tmpl_lc in _KEEP_VGA_STD_TEMPLATES else "none"])
         if not has_nographic:
             cleaned.append("-nographic")
+    if tmpl_lc == "cpsg" and not any(t.lower() == "-rtc" or t.lower().startswith("-rtc=") for t in cleaned):
+        cleaned.extend(["-rtc", "base=2022-12-31"])
     if (tmpl_lc in _CPU_INJECT_TEMPLATES) and is_x86 and not is_tcg and not has_cpu:
         cleaned.extend(["-cpu", "host,+invtsc,migratable=no"])
     if not skip_balloon and not has_balloon:
@@ -391,11 +444,27 @@ def optimize_template_file(file_path):
         elif t_lc in ("cat9kv", "cat9kvuadp", "cat9kvq200"):
             new_content = re.sub(r"^(cpulimit:[ \t]*)1([ \t]*(?:#.*)?)$", r"\g<1>0\2", new_content, count=1, flags=re.MULTILINE)
             new_content = _ensure_scalar_key(new_content, "shutdown", "1", before_key="qemu_arch")
+        elif t_lc == "bigip":
+            # F5 BIG-IP 16.0.1 VE: keep lean 2048 MB / 1 vCPU (~514 MB RSS, ~1.95% CPU) + virtio-net-pci + -vga std
+            new_content = re.sub(r"^(ram:[ \t]*)4096([ \t]*(?:#.*)?)$", r"\g<1>2048\2", new_content, count=1, flags=re.MULTILINE)
+            new_content = re.sub(r"^(cpu:[ \t]*)2([ \t]*(?:#.*)?)$", r"\g<1>1\2", new_content, count=1, flags=re.MULTILINE)
+            new_content = _ensure_scalar_key(new_content, "qemu_nic", "virtio-net-pci")
+        elif t_lc == "cpsg":
+            # Check Point R81.20 Security Gateway: addon cpsg.yml uses 4096 MB / 2 vCPU + -rtc base=2022-12-31 + virtio-net-pci
+            new_content = re.sub(r"^(ram:[ \t]*)6144([ \t]*(?:#.*)?)$", r"\g<1>4096\2", new_content, count=1, flags=re.MULTILINE)
+            new_content = re.sub(r"^(cpu:[ \t]*)4([ \t]*(?:#.*)?)$", r"\g<1>2\2", new_content, count=1, flags=re.MULTILINE)
+            new_content = _ensure_scalar_key(new_content, "qemu_nic", "virtio-net-pci")
+        elif t_lc == "vsrxng":
+            new_content = _ensure_scalar_key(new_content, "qemu_nic", "virtio-net-pci")
+            # Unthrottle cgroup quota (cpulimit=0) so 60s CPUQuota=150% doesn't double Junos boot time
+            new_content = re.sub(r"^(cpulimit:[ \t]*)1([ \t]*(?:#.*)?)$", r"\g<1>0\2", new_content, count=1, flags=re.MULTILINE)
+        elif t_lc == "csr1000vng":
+            new_content = _ensure_scalar_key(new_content, "qemu_nic", "virtio-net-pci")
         elif t_lc == "nxosv9k":
-            # NX-OSv9k ignores virtio-balloon and boots cleanly in 5120 MB; 8 default NICs + cpulimit=1 trim idle DMA/CPU
-            new_content = re.sub(r"^(ram:[ \t]*)(?:10240|6144)([ \t]*(?:#.*)?)$", r"\g<1>5120\2", new_content, count=1, flags=re.MULTILINE)
+            # NX-OSv 10.6.2.F triggers CRITICAL 92% memory alert at 5120 MB; 6144 MB / 8 default NICs / cpulimit=0 keeps headroom and fast boot
+            new_content = re.sub(r"^(ram:[ \t]*)(?:10240|5120)([ \t]*(?:#.*)?)$", r"\g<1>6144\2", new_content, count=1, flags=re.MULTILINE)
             new_content = re.sub(r"^(ethernet:[ \t]*)20([ \t]*(?:#.*)?)$", r"\g<1>8\2", new_content, count=1, flags=re.MULTILINE)
-            new_content = re.sub(r"^(cpulimit:[ \t]*)0([ \t]*(?:#.*)?)$", r"\g<1>1\2", new_content, count=1, flags=re.MULTILINE)
+            new_content = re.sub(r"^(cpulimit:[ \t]*)1([ \t]*(?:#.*)?)$", r"\g<1>0\2", new_content, count=1, flags=re.MULTILINE)
         elif t_lc in ("c8000v", "catc8k", "catc1k"):
             new_content = re.sub(r"^(ram:[ \t]*)8192([ \t]*(?:#.*)?)$", r"\g<1>4096\2", new_content, count=1, flags=re.MULTILINE)
             new_content = re.sub(r"^(cpu:[ \t]*)4([ \t]*(?:#.*)?)$", r"\g<1>2\2", new_content, count=1, flags=re.MULTILINE)
@@ -423,9 +492,11 @@ def optimize_template_file(file_path):
             elif t_lc == "fmc7":
                 new_content = re.sub(r"^(ram:[ \t]*)(?:28762|16384)([ \t]*(?:#.*)?)$", r"\g<1>8192\2", new_content, count=1, flags=re.MULTILINE)
                 new_content = re.sub(r"^(cpu:[ \t]*)4([ \t]*(?:#.*)?)$", r"\g<1>2\2", new_content, count=1, flags=re.MULTILINE)
+                new_content = re.sub(r"^(cpulimit:[ \t]*)1([ \t]*(?:#.*)?)$", r"\g<1>0\2", new_content, count=1, flags=re.MULTILINE)
             elif t_lc == "ftd7":
                 # Label slots 0..7 so index 2 clearly reflects FTDv GigabitEthernet0/0 (Bug 25).
                 new_content = _set_ftd7_eth_names(new_content)
+                new_content = re.sub(r"^(cpulimit:[ \t]*)1([ \t]*(?:#.*)?)$", r"\g<1>0\2", new_content, count=1, flags=re.MULTILINE)
             new_content = re.sub(r"^(console:[ \t]*)[\"']?vnc[\"']?([ \t]*(?:#.*)?)$", r"\g<1>telnet\2", new_content, count=1, flags=re.MULTILINE)
             new_content = re.sub(r"^\s*qemu_version:[ \t]*[\"']?(?:2\.12\.0|4\.1\.0|5\.2\.0)[\"']?[ \t]*(?:#.*)?\r?\n", "", new_content, count=1, flags=re.MULTILINE)
             if not re.search(r"^\s*qemu_nic:", new_content, re.MULTILINE):
@@ -458,7 +529,7 @@ def optimize_template_file(file_path):
         elif t_lc == "linux":
             new_content = re.sub(r"^(ram:[ \t]*)4096([ \t]*(?:#.*)?)$", r"\g<1>2048\2", new_content, count=1, flags=re.MULTILINE)
 
-        if t_lc in (_SDWAN_TEMPLATES | _WLC_WIFI_TEMPLATES | {"cat9kv", "cat9kvuadp", "cat9kvq200", "viosl2", "vios", "linux"}):
+        if t_lc in (_SDWAN_TEMPLATES | _WLC_WIFI_TEMPLATES | {"cat9kv", "cat9kvuadp", "cat9kvq200", "viosl2", "vios", "linux", "bigip", "cpsg", "vsrxng"}):
             new_content = re.sub(r"^\s*qemu_version:[ \t]*[\"']?(?:2\.4\.0|2\.12\.0|3\.1\.0|4\.1\.0|5\.2\.0)[\"']?[ \t]*(?:#.*)?\r?\n", "", new_content, count=1, flags=re.MULTILINE)
         if t_lc in _VMXNET3_TO_VIRTIO_TEMPLATES:
             new_content = re.sub(r"^(qemu_nic:[ \t]*)[\"']?vmxnet3[\"']?([ \t]*(?:#.*)?)$", r"\g<1>virtio-net-pci\2", new_content, count=1, flags=re.MULTILINE)
