@@ -143,6 +143,12 @@ IS_CAT9KV=0
 IS_BIGIP=0
 IS_CPSG=0
 IS_MERAKI=0
+IS_FORTINET_FGT=0
+IS_FORTINET_FAZ=0
+IS_PALOALTO=0
+IS_XRV9K=0
+IS_XRV9K_EFI=0
+IS_CATVALID_OR_CONTROL=0
 IS_CSR=0
 IS_VSRX=0
 LINUX_PROFILE=""
@@ -171,6 +177,7 @@ HAS_USB_BUS=0
 HAS_AUDIO_FLAG=0
 HAS_CPU_ARG=0
 HAS_BIOS_ARG=0
+HAS_PFLASH=0
 HAS_VGA_ARG=0
 HAS_RTC_ARG=0
 HAS_DISPLAY_ARG=0
@@ -239,7 +246,31 @@ _classify_token_identity() {
             LINUX_CLI_NO_TABLET=1
             VIRTIO_NET_OPTIN=1
             ;;
-        *arubacx*|*dellos10*|*vqfxpfe*|*xrv9k*)
+        *fortinet*faz*|*fortianalyzer*|*/faz[-_0-9.]*|*[-_]faz[-_0-9.]*)
+            IS_FORTINET_FAZ=1
+            IS_FORTINET_FGT=0
+            VIRTIO_NET_OPTIN=1
+            ;;
+        *fortinet*|*fortigate*|*/fgt[-_0-9.]*|*[-_]fgt[-_0-9.]*)
+            if [ "$IS_FORTINET_FAZ" -eq 0 ]; then
+                IS_FORTINET_FGT=1
+            fi
+            VIRTIO_NET_OPTIN=1
+            ;;
+        *paloalto*|*panos*|*/pa[-_]vm*)
+            IS_PALOALTO=1
+            VIRTIO_NET_OPTIN=1
+            ;;
+        *xrv9k*)
+            IS_XRV9K=1
+            SKIP_VIRTIO_NET=1
+            case "$tl" in
+                *xrv9k-2[4-9].*|*xrv9k_2[4-9].*|*xrv9k*2[4-9].[0-9]*)
+                    IS_XRV9K_EFI=1
+                    ;;
+            esac
+            ;;
+        *arubacx*|*dellos10*|*vqfxpfe*)
             SKIP_VIRTIO_NET=1
             ;;
         *c8000v*|*catc8k*|*catalyst8000v*|*cat8000v*)
@@ -264,7 +295,12 @@ _classify_token_identity() {
             IS_SDWAN_MANAGER=1
             VIRTIO_NET_OPTIN=1
             ;;
-        *catcontrol*|*catvalid*|*catvedge*|*vtsmart*|*vtbond*|*vtedge*|*cat-sdwan-controller*|*cat-sdwan-validator*|*cat-sdwan-vedge*|*viptela-smart*|*viptela-bond*|*viptela-edge*|*veloedge*|*velogw*|*veloorch*|*versafvnf*|*versaana*|*versadir*|*silveredge*|*silverorch*|*/128t*|*[-_]128t*)
+        *catcontrol*|*catvalid*|*cat-sdwan-controller*|*cat-sdwan-validator*)
+            IS_SDWAN=1
+            IS_CATVALID_OR_CONTROL=1
+            VIRTIO_NET_OPTIN=1
+            ;;
+        *catvedge*|*vtsmart*|*vtbond*|*vtedge*|*cat-sdwan-vedge*|*viptela-smart*|*viptela-bond*|*viptela-edge*|*veloedge*|*velogw*|*veloorch*|*versafvnf*|*versaana*|*versadir*|*silveredge*|*silverorch*|*/128t*|*[-_]128t*)
             IS_SDWAN=1
             VIRTIO_NET_OPTIN=1
             ;;
@@ -416,6 +452,7 @@ for arg in "$@"; do
         -audiodev|-audiodev=*|-audio|-audio=*|-soundhw|-soundhw=*) HAS_AUDIO_FLAG=1 ;;
         -cpu|-cpu=*) HAS_CPU_ARG=1 ;;
         -bios|-bios=*) HAS_BIOS_ARG=1 ;;
+        *if=pflash*) HAS_PFLASH=1 ;;
         -vga|-vga=*) HAS_VGA_ARG=1 ;;
         -rtc|-rtc=*) HAS_RTC_ARG=1 ;;
         *lost_tick_policy*) HAS_LOST_TICK=1 ;;
@@ -437,12 +474,16 @@ for _yf in *.y*ml; do
     _classify_token_identity "/${_yf}"
 done
 if { [ "$IS_VIOS_OR_L2" -eq 0 ] && [ "$IS_WINDOWS" -eq 0 ] && [ "$VIRTIO_NET_OPTIN" -eq 0 ]; } \
-   || { [ "$IS_WINDOWS" -eq 1 ] && [ "$IS_WINSERVER_BASE" -eq 0 ] && [ "$IS_WINSERVER_ROLE" -eq 0 ]; }; then
+   || { [ "$IS_WINDOWS" -eq 1 ] && [ "$IS_WINSERVER_BASE" -eq 0 ] && [ "$IS_WINSERVER_ROLE" -eq 0 ]; } \
+   || { [ "$IS_FORTINET_FGT" -eq 1 ] && [ "$IS_FORTINET_FAZ" -eq 0 ]; }; then
     for _qf in virtioa.qcow2 hda.qcow2 sataa.qcow2 scsia.qcow2 ide0.qcow2; do
         if [ -r "$_qf" ]; then
             _hdr=$(dd if="$_qf" bs=1024 count=1 2>/dev/null | LC_ALL=C tr -cd '[:print:]' | LC_ALL=C tr '[:upper:]' '[:lower:]')
             _classify_token_identity "/${_hdr}"
-            [ "$IS_VIOS_OR_L2" -eq 1 ] || [ "$IS_WINSERVER_BASE" -eq 1 ] || [ "$IS_WINSERVER_ROLE" -eq 1 ] || [ "$VIRTIO_NET_OPTIN" -eq 1 ] && break
+            if [ "$IS_FORTINET_FGT" -eq 1 ] && [ "$IS_FORTINET_FAZ" -eq 0 ]; then
+                continue
+            fi
+            [ "$IS_VIOS_OR_L2" -eq 1 ] || [ "$IS_WINSERVER_BASE" -eq 1 ] || [ "$IS_WINSERVER_ROLE" -eq 1 ] || [ "$IS_FORTINET_FAZ" -eq 1 ] || [ "$VIRTIO_NET_OPTIN" -eq 1 ] && break
         fi
     done
 fi
@@ -607,7 +648,7 @@ _rewrite_balloon() {
     fi
     local slc="${spec,,}"
     if [ "$SUPPORTS_FREE_PAGE_REPORT" -eq 1 ] && [ "$SKIP_BALLOON" -eq 0 ] \
-       && { [ "$IS_ISE" -eq 1 ] || [ "$IS_FTD_OR_FMC" -eq 1 ] || [ "${IS_CAT9KV:-0}" -eq 1 ] || [ "${IS_LINUX_GUEST:-0}" -eq 1 ] || [ "$IS_SDWAN" -eq 1 ] || [ "${IS_WLC_OR_AP:-0}" -eq 1 ] || [ "${IS_BIGIP:-0}" -eq 1 ] || [ "${IS_CPSG:-0}" -eq 1 ] || [ "${IS_CSR:-0}" -eq 1 ] || [ "${IS_VSRX:-0}" -eq 1 ]; }; then
+       && { [ "$IS_ISE" -eq 1 ] || [ "$IS_FTD_OR_FMC" -eq 1 ] || [ "${IS_CAT9KV:-0}" -eq 1 ] || [ "${IS_LINUX_GUEST:-0}" -eq 1 ] || [ "$IS_SDWAN" -eq 1 ] || [ "${IS_WLC_OR_AP:-0}" -eq 1 ] || [ "${IS_BIGIP:-0}" -eq 1 ] || [ "${IS_CPSG:-0}" -eq 1 ] || [ "${IS_CSR:-0}" -eq 1 ] || [ "${IS_VSRX:-0}" -eq 1 ] || [ "${IS_FORTINET_FGT:-0}" -eq 1 ] || [ "${IS_FORTINET_FAZ:-0}" -eq 1 ] || [ "${IS_PALOALTO:-0}" -eq 1 ] || [ "${IS_XRV9K:-0}" -eq 1 ]; }; then
         if [[ "$slc" != *"free-page-reporting="* ]]; then
             spec="${spec},free-page-reporting=on"
         fi
@@ -651,9 +692,9 @@ _transform_cpu() {
             else
                 cpu="${cpu},+invtsc,migratable=no"
             fi
-        elif { [ "${IS_CSR:-0}" -eq 1 ] || [ "${IS_VSRX:-0}" -eq 1 ] || [ "${IS_BIGIP:-0}" -eq 1 ] || [ "${IS_CPSG:-0}" -eq 1 ] || [ "${IS_NXOS:-0}" -eq 1 ]; } \
+        elif { [ "${IS_CSR:-0}" -eq 1 ] || [ "${IS_VSRX:-0}" -eq 1 ] || [ "${IS_BIGIP:-0}" -eq 1 ] || [ "${IS_CPSG:-0}" -eq 1 ] || [ "${IS_NXOS:-0}" -eq 1 ] || [ "${IS_FORTINET_FGT:-0}" -eq 1 ] || [ "${IS_FORTINET_FAZ:-0}" -eq 1 ] || [ "${IS_PALOALTO:-0}" -eq 1 ] || [ "${IS_XRV9K:-0}" -eq 1 ]; } \
              && [[ "$clc" == "nehalem" || "$clc" == nehalem,* || "$clc" == "qemu64" || "$clc" == qemu64,* ]]; then
-            # Upgrade legacy emulated CPU models on verified KVM appliances (CSR1000vng -18% boot time, vSRXng, BIG-IP, CPSG, NX-OSv9k)
+            # Upgrade legacy emulated CPU models on verified KVM appliances (XRv9k 26.1.1 stalls under qemu64/Haswell!)
             cpu="host,+invtsc,migratable=no"
             clc="${cpu,,}"
         fi
@@ -680,6 +721,24 @@ _transform_smp() {
         fi
     elif [ "${IS_BIGIP:-0}" -eq 1 ] && [ "${PNET_KEEP_BIGIP_RAM:-0}" != "1" ]; then
         # F5 BIG-IP 16.0.1 VE boots cleanly in 2048 MB / 1 vCPU (~514 MB RSS, ~2% idle CPU)
+        if [[ "$smp" =~ ^(2|cpus=2(,.*)?)$ ]]; then
+            printf 'cpus=1,sockets=1,cores=1,threads=1'
+            return 0
+        fi
+    elif [ "${IS_FORTINET_FAZ:-0}" -eq 1 ] && [ "${PNET_KEEP_FORTINET_RAM:-0}" != "1" ]; then
+        # FortiAnalyzer 7.6.2 kernel-panics at 1024/1 and SIGKILLs cdbupgrade at 2048/2; enforce 2 vCPU floor
+        if [[ "$smp" =~ ^(1|cpus=1(,.*)?)$ ]]; then
+            printf 'cpus=2,sockets=1,cores=2,threads=1'
+            return 0
+        fi
+    elif [ "${IS_PALOALTO:-0}" -eq 1 ] && [ "${PNET_KEEP_PALOALTO_RAM:-0}" != "1" ]; then
+        # Palo Alto PAN-OS 11.2.5 runs faster at 6144/2 (136.3s vs 139.8s 8192/4; sp3 HA boots 68-70s)
+        if [[ "$smp" =~ ^(4|cpus=4(,.*)?)$ ]]; then
+            printf 'cpus=2,sockets=1,cores=2,threads=1'
+            return 0
+        fi
+    elif [ "${IS_CATVALID_OR_CONTROL:-0}" -eq 1 ] && [ "${PNET_KEEP_SDWAN_RAM:-0}" != "1" ]; then
+        # Catalyst SD-WAN Validator/Controller 20.18.2.1 settles cleanly at 1024 MB / 1 vCPU (5.1-5.9% idle CPU)
         if [[ "$smp" =~ ^(2|cpus=2(,.*)?)$ ]]; then
             printf 'cpus=1,sockets=1,cores=1,threads=1'
             return 0
@@ -715,6 +774,30 @@ _transform_ram() {
     elif [ "${IS_BIGIP:-0}" -eq 1 ] && [ "${PNET_KEEP_BIGIP_RAM:-0}" != "1" ]; then
         if [[ "$mem" =~ ^([0-9]+)[mM]?$ ]] && [ "${BASH_REMATCH[1]}" -eq 4096 ]; then
             printf '2048'
+            return 0
+        fi
+    elif [ "${IS_FORTINET_FAZ:-0}" -eq 1 ] && [ "${PNET_KEEP_FORTINET_RAM:-0}" != "1" ]; then
+        # FortiAnalyzer 7.6.2 requires 4096 MB floor (1024 kernel panic, 2048 SIGKILL cdbupgrade)
+        if [[ "$mem" =~ ^([0-9]+)[mM]?$ ]] && [ "${BASH_REMATCH[1]}" -lt 4096 ]; then
+            printf '4096'
+            return 0
+        fi
+    elif [ "${IS_PALOALTO:-0}" -eq 1 ] && [ "${PNET_KEEP_PALOALTO_RAM:-0}" != "1" ]; then
+        # Palo Alto PAN-OS 11.2.5 runs faster at 6144 MB / 2 vCPU vs stock 8192 MB / 4 vCPU
+        if [[ "$mem" =~ ^([0-9]+)[mM]?$ ]] && [ "${BASH_REMATCH[1]}" -eq 8192 ]; then
+            printf '6144'
+            return 0
+        fi
+    elif [ "${IS_XRV9K_EFI:-0}" -eq 1 ] && [ "${PNET_KEEP_XRV9K_RAM:-0}" != "1" ]; then
+        # XRv9k 24.x-26.x+ stalls at SELinux init below 20480 MB; FPR keeps live RSS ~3.55 GB
+        if [[ "$mem" =~ ^([0-9]+)[mM]?$ ]] && [ "${BASH_REMATCH[1]}" -ge 12288 ] && [ "${BASH_REMATCH[1]}" -lt 20480 ]; then
+            printf '20480'
+            return 0
+        fi
+    elif [ "${IS_CATVALID_OR_CONTROL:-0}" -eq 1 ] && [ "${PNET_KEEP_SDWAN_RAM:-0}" != "1" ]; then
+        # Catalyst SD-WAN Validator/Controller 20.18.2.1 runs cleanly at 1024 MB (saves 1 GB vs 2048 MB)
+        if [[ "$mem" =~ ^([0-9]+)[mM]?$ ]] && [ "${BASH_REMATCH[1]}" -eq 2048 ]; then
+            printf '1024'
             return 0
         fi
     elif [ "${IS_WINSERVER_BASE:-0}" -eq 1 ] && [ "${IS_WINSERVER_ROLE:-0}" -eq 0 ] && [ "${PNET_KEEP_WINSERVER_RAM:-0}" != "1" ]; then
@@ -1065,10 +1148,10 @@ done
 
 # Pass 3: Inject safe optimization primitives when supported
 if [ "$IS_X86" -eq 1 ]; then
-    if { [ "$IS_ISE" -eq 1 ] || [ "${IS_CAT9KV:-0}" -eq 1 ] || [ "${IS_LINUX_GUEST:-0}" -eq 1 ] || [ "$IS_SDWAN" -eq 1 ] || [ "${IS_WLC_OR_AP:-0}" -eq 1 ] || [ "${IS_BIGIP:-0}" -eq 1 ] || [ "${IS_CPSG:-0}" -eq 1 ] || [ "${IS_NXOS:-0}" -eq 1 ]; } && [ "$HAS_CPU_ARG" -eq 0 ] && [ "$HAS_KVM" -eq 1 ] && [ "$IS_TCG" -eq 0 ]; then
+    if { [ "$IS_ISE" -eq 1 ] || [ "${IS_CAT9KV:-0}" -eq 1 ] || [ "${IS_LINUX_GUEST:-0}" -eq 1 ] || [ "$IS_SDWAN" -eq 1 ] || [ "${IS_WLC_OR_AP:-0}" -eq 1 ] || [ "${IS_BIGIP:-0}" -eq 1 ] || [ "${IS_CPSG:-0}" -eq 1 ] || [ "${IS_NXOS:-0}" -eq 1 ] || [ "${IS_FORTINET_FGT:-0}" -eq 1 ] || [ "${IS_FORTINET_FAZ:-0}" -eq 1 ] || [ "${IS_PALOALTO:-0}" -eq 1 ] || [ "${IS_XRV9K:-0}" -eq 1 ]; } && [ "$HAS_CPU_ARG" -eq 0 ] && [ "$HAS_KVM" -eq 1 ] && [ "$IS_TCG" -eq 0 ]; then
         ARGS+=("-cpu" "host,+invtsc,migratable=no")
     fi
-    if [ "$IS_MERAKI" -eq 1 ] && [ "$HAS_BIOS_ARG" -eq 0 ] && [ -r /opt/qemu/share/qemu/OVMF.fd ]; then
+    if { [ "$IS_MERAKI" -eq 1 ] || [ "${IS_XRV9K_EFI:-0}" -eq 1 ]; } && [ "$HAS_BIOS_ARG" -eq 0 ] && [ "$HAS_PFLASH" -eq 0 ] && [ -r /opt/qemu/share/qemu/OVMF.fd ]; then
         ARGS+=("-bios" "/opt/qemu/share/qemu/OVMF.fd")
     fi
     if [ "$IS_BIGIP" -eq 1 ] && [ "$HAS_VGA_ARG" -eq 0 ]; then

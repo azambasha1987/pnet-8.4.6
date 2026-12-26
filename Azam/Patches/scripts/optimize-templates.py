@@ -30,13 +30,14 @@ _HEADLESS_MIGRATE_TEMPLATES = {"ise", "fmc7", "ftd7"}
 _GRAPHICAL_TUNE_TEMPLATES = {"win", "win10", "win11", "winserver", "silverorch", "versadir", "cwificlient", "wificlient", "linux"}
 _CPU_INJECT_TEMPLATES = {
     "ise", "fmc7", "ftd7", "asav", "nxosv9k", "bigip", "cpsg", "csr1000vng", "vsrxng",
+    "fortinet", "paloalto", "xrv9k",
     "cat9kv", "cat9kvuadp", "cat9kvq200",
     "catmanager", "catcontrol", "catvalid",
     "silveredge", "silverorch",
     "c9800cl", "vwlc", "cvap", "cvapvw", "cwificlient", "wificlient", "wifiap", "wifista",
     "linux",
 }
-_CPU_UPGRADE_LEGACY_TEMPLATES = {"csr1000vng", "vsrxng", "bigip", "cpsg", "nxosv9k"}
+_CPU_UPGRADE_LEGACY_TEMPLATES = {"csr1000vng", "vsrxng", "bigip", "cpsg", "nxosv9k", "fortinet", "paloalto", "xrv9k"}
 _WLC_WIFI_TEMPLATES = {
     "c9800cl", "vwlc", "cvap", "cvapvw",
     "cwificlient", "wificlient", "wifiap", "wifista",
@@ -239,6 +240,13 @@ def _rewrite_qemu_options(opts, tmpl_base, is_x86, full_text, is_graphical_keep=
                 cleaned.append("-rtc=base=2022-12-31")
                 i += 1
                 continue
+        if tok_lc == "-realtime" and i + 1 < len(tokens) and tmpl_lc == "xrv9k":
+            # Removed in QEMU 6+/10.x; skip legacy -realtime mlock=off on xrv9k
+            i += 2
+            continue
+        if tok_lc.startswith("-realtime=") and tmpl_lc == "xrv9k":
+            i += 1
+            continue
         if tok_lc == "-no-hpet":
             i += 1
             continue
@@ -251,7 +259,7 @@ def _rewrite_qemu_options(opts, tmpl_base, is_x86, full_text, is_graphical_keep=
         if tok_lc == "-machine" or tok == "-M":
             if i + 1 < len(tokens):
                 mval = tokens[i + 1]
-                if tmpl_lc in _HEADLESS_MIGRATE_TEMPLATES or tmpl_lc in ("asav", "bigip", "cpsg", "csr1000vng", "vsrxng"):
+                if tmpl_lc in _HEADLESS_MIGRATE_TEMPLATES or tmpl_lc in ("asav", "bigip", "cpsg", "csr1000vng", "vsrxng", "fortinet", "paloalto", "xrv9k"):
                     mval = re.sub(r"(^|,|type=)pc-q35-[0-4]\.[0-9]+(?:\.[0-9]+)?(,|$)", r"\1q35\2", mval)
                     mval = re.sub(r"(^|,|type=)pc(?:-i440fx)?-[0-4]\.[0-9]+(?:\.[0-9]+)?(,|$)", r"\1pc\2", mval)
                 if tmpl_lc == "cips" and "accel=" not in mval.lower() and not any(t.lower() == "-enable-kvm" for t in tokens):
@@ -264,7 +272,7 @@ def _rewrite_qemu_options(opts, tmpl_base, is_x86, full_text, is_graphical_keep=
                 continue
         if tok_lc.startswith("-machine=") or tok.startswith("-M="):
             flag, mval = tok.split("=", 1)
-            if tmpl_lc in _HEADLESS_MIGRATE_TEMPLATES or tmpl_lc in ("asav", "bigip", "cpsg", "csr1000vng", "vsrxng"):
+            if tmpl_lc in _HEADLESS_MIGRATE_TEMPLATES or tmpl_lc in ("asav", "bigip", "cpsg", "csr1000vng", "vsrxng", "fortinet", "paloalto", "xrv9k"):
                 mval = re.sub(r"(^|,|type=)pc-q35-[0-4]\.[0-9]+(?:\.[0-9]+)?(,|$)", r"\1q35\2", mval)
                 mval = re.sub(r"(^|,|type=)pc(?:-i440fx)?-[0-4]\.[0-9]+(?:\.[0-9]+)?(,|$)", r"\1pc\2", mval)
             mval = re.sub(r"(^|,)svm=(?:on|off)(,|$)", r"\1\2", mval, flags=re.IGNORECASE)
@@ -329,6 +337,14 @@ def _rewrite_qemu_options(opts, tmpl_base, is_x86, full_text, is_graphical_keep=
             cleaned.append("-nographic")
     if tmpl_lc == "cpsg" and not any(t.lower() == "-rtc" or t.lower().startswith("-rtc=") for t in cleaned):
         cleaned.extend(["-rtc", "base=2022-12-31"])
+    if tmpl_lc == "xrv9k":
+        serial_nulls = sum(
+            1 for j in range(len(cleaned) - 1)
+            if cleaned[j].lower() == "-serial" and cleaned[j + 1].lower() == "null"
+        )
+        while serial_nulls < 3:
+            cleaned.extend(["-serial", "null"])
+            serial_nulls += 1
     if (tmpl_lc in _CPU_INJECT_TEMPLATES) and is_x86 and not is_tcg and not has_cpu:
         cleaned.extend(["-cpu", "host,+invtsc,migratable=no"])
     if not skip_balloon and not has_balloon:
@@ -351,6 +367,27 @@ def _ensure_scalar_key(content, key, val, before_key="qemu_options"):
     if re.search(r"\n\.\.\.\s*$", content):
         return re.sub(r"(\n\.\.\.\s*)$", lambda m: f"\n{key}: {val}{m.group(1)}", content, count=1)
     return content.rstrip("\n") + f"\n{key}: {val}\n"
+
+
+def _set_xrv9k_eth_names(content):
+    """Ensure AMD/Intel parity for XRv9k interface naming (Mgmt + 2 Internal use + Gi0/0/0/{0})."""
+    if not re.search(r"^\s*eth_name:", content, re.MULTILINE):
+        block = (
+            "eth_name:\n"
+            '  - "Mgmt0/0/CPU0/0"\n'
+            '  - "Internal use"\n'
+            '  - "Internal use"\n'
+        )
+        if re.search(r"^console:", content, re.MULTILINE):
+            content = re.sub(r"^(console:)", block + r"\1", content, count=1, flags=re.MULTILINE)
+        elif re.search(r"^qemu_options:", content, re.MULTILINE):
+            content = re.sub(r"^(qemu_options:)", block + r"\1", content, count=1, flags=re.MULTILINE)
+    if not re.search(r"^\s*eth_format:", content, re.MULTILINE):
+        if re.search(r"^console:", content, re.MULTILINE):
+            content = re.sub(r"^(console:)", 'eth_format: "Gi0/0/0/{0}"\n\\1', content, count=1, flags=re.MULTILINE)
+        elif re.search(r"^qemu_options:", content, re.MULTILINE):
+            content = re.sub(r"^(qemu_options:)", 'eth_format: "Gi0/0/0/{0}"\n\\1', content, count=1, flags=re.MULTILINE)
+    return content
 
 
 def _set_ftd7_eth_names(content):
@@ -465,6 +502,16 @@ def optimize_template_file(file_path):
             new_content = re.sub(r"^(ram:[ \t]*)(?:10240|5120)([ \t]*(?:#.*)?)$", r"\g<1>6144\2", new_content, count=1, flags=re.MULTILINE)
             new_content = re.sub(r"^(ethernet:[ \t]*)20([ \t]*(?:#.*)?)$", r"\g<1>8\2", new_content, count=1, flags=re.MULTILINE)
             new_content = re.sub(r"^(cpulimit:[ \t]*)1([ \t]*(?:#.*)?)$", r"\g<1>0\2", new_content, count=1, flags=re.MULTILINE)
+        elif t_lc == "paloalto":
+            # Palo Alto PAN-OS 11.2.5: 6144 MB / 2 vCPU + virtio-net-pci boots faster (136.3s vs 139.8s 8192/4 e1000; sp3 HA 68-70s)
+            new_content = re.sub(r"^(ram:[ \t]*)8192([ \t]*(?:#.*)?)$", r"\g<1>6144\2", new_content, count=1, flags=re.MULTILINE)
+            new_content = re.sub(r"^(cpu:[ \t]*)4([ \t]*(?:#.*)?)$", r"\g<1>2\2", new_content, count=1, flags=re.MULTILINE)
+            new_content = _ensure_scalar_key(new_content, "qemu_nic", "virtio-net-pci")
+        elif t_lc == "xrv9k":
+            # XRv9k 26.1.1 stalls below 20480 MB or under qemu64/Haswell; FPR keeps live RSS ~3.55 GB; align amd/ with intel/
+            new_content = re.sub(r"^(ram:[ \t]*)16384([ \t]*(?:#.*)?)$", r"\g<1>20480\2", new_content, count=1, flags=re.MULTILINE)
+            new_content = re.sub(r"^(cpulimit:[ \t]*)1([ \t]*(?:#.*)?)$", r"\g<1>0\2", new_content, count=1, flags=re.MULTILINE)
+            new_content = _set_xrv9k_eth_names(new_content)
         elif t_lc in ("c8000v", "catc8k", "catc1k"):
             new_content = re.sub(r"^(ram:[ \t]*)8192([ \t]*(?:#.*)?)$", r"\g<1>4096\2", new_content, count=1, flags=re.MULTILINE)
             new_content = re.sub(r"^(cpu:[ \t]*)4([ \t]*(?:#.*)?)$", r"\g<1>2\2", new_content, count=1, flags=re.MULTILINE)
@@ -477,9 +524,10 @@ def optimize_template_file(file_path):
             new_content = re.sub(r"^(ram:[ \t]*)(?:32768|16384)([ \t]*(?:#.*)?)$", r"\g<1>24576\2", new_content, count=1, flags=re.MULTILINE)
             new_content = re.sub(r"^(cpu:[ \t]*)(?:10|8)([ \t]*(?:#.*)?)$", r"\g<1>4\2", new_content, count=1, flags=re.MULTILINE)
             new_content = re.sub(r"^(cpulimit:[ \t]*)1([ \t]*(?:#.*)?)$", r"\g<1>0\2", new_content, count=1, flags=re.MULTILINE)
-        elif t_lc == "catcontrol":
-            # Catalyst SD-WAN Controller (vSmart): 2048 MB matches vtsmart.yml for lab topologies
-            new_content = re.sub(r"^(ram:[ \t]*)4096([ \t]*(?:#.*)?)$", r"\g<1>2048\2", new_content, count=1, flags=re.MULTILINE)
+        elif t_lc in ("catcontrol", "catvalid"):
+            # Catalyst SD-WAN Controller/Validator (vSmart/vBond 20.18.2.1): 1024 MB / 1 vCPU settles at 5.1-5.9% idle CPU
+            new_content = re.sub(r"^(ram:[ \t]*)(?:4096|2048)([ \t]*(?:#.*)?)$", r"\g<1>1024\2", new_content, count=1, flags=re.MULTILINE)
+            new_content = re.sub(r"^(cpu:[ \t]*)2([ \t]*(?:#.*)?)$", r"\g<1>1\2", new_content, count=1, flags=re.MULTILINE)
         elif t_lc == "veloorch":
             new_content = re.sub(r"^(ram:[ \t]*)16384([ \t]*(?:#.*)?)$", r"\g<1>8192\2", new_content, count=1, flags=re.MULTILINE)
             new_content = re.sub(r"^(cpu:[ \t]*)4([ \t]*(?:#.*)?)$", r"\g<1>2\2", new_content, count=1, flags=re.MULTILINE)

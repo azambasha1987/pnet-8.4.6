@@ -152,7 +152,8 @@ def has_slow_heavy_appliance():
         if any(tok in cmd for tok in (
             "ise-", "/ise", "ftd", "fmc", "cat9kv", "catmanager", "c9800cl",
             "cvap", "cwificlient", "wificlient", "bigip", "cpsg", "nxosv9k",
-            "netops", "win-10", "winserver", "meraki",
+            "netops", "win-10", "winserver", "meraki", "paloalto", "xrv9k",
+            "fortinet-faz", "faz-",
         )):
             return True
     return False

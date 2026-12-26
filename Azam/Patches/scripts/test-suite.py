@@ -219,10 +219,12 @@ def test_opt1_qemu_wrapper_transformation():
             return False, f"Wrapper failed to enable free-page-reporting=on on FTD balloon: {ftd_args}"
 
         # Regression test: XRv9k / XRv (-realtime removed in QEMU 10.x) & vJunosEvo (invalid machine svm=on) & vSRX3 (-nodefconfig)
+        # XRv9k 26.1.1 verified live on Satellite 1: FPR reclaims 10.4 GB (13.97 -> 3.55 GB RSS), needs 20480 MB + host,+invtsc + OVMF
         xrv9k_dir = os.path.join(tmpdir, "xrv9k_node")
         os.makedirs(xrv9k_dir, exist_ok=True)
         res_xrv = subprocess.run(
-            [wcopy, "-nographic", "-hda", "/opt/unetlab/addons/qemu/xrv9k-26.1.1/virtioa.qcow2",
+            [wcopy, "-nographic", "-m", "16384", "-cpu", "qemu64,+ssse3,+sse4.1,+sse4.2",
+             "-hda", "/opt/unetlab/addons/qemu/xrv9k-26.1.1/virtioa.qcow2",
              "-machine", "type=pc,svm=on,accel=kvm", "-realtime", "mlock=off", "-nodefconfig",
              "-device", "e1000,netdev=net0", "-device", "virtio-balloon-pci"],
             cwd=xrv9k_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=15
@@ -236,8 +238,82 @@ def test_opt1_qemu_wrapper_transformation():
             return False, f"Wrapper failed to translate -nodefconfig -> -no-user-config: {xrv_args}"
         if len([a for a in xrv_args if "virtio-balloon" in a]) != 1:
             return False, f"Wrapper duplicated virtio-balloon on xrv9k: {xrv_args}"
-        if any("free-page-reporting" in a for a in xrv_args):
-            return False, f"Wrapper bled free-page-reporting onto non-ISE/FTD/FMC appliance xrv9k: {xrv_args}"
+        if not any("free-page-reporting=on" in a for a in xrv_args):
+            return False, f"Wrapper missed free-page-reporting=on on xrv9k: {xrv_args}"
+        if xrv_args[xrv_args.index("-m") + 1] != "20480":
+            return False, f"Wrapper did not bump xrv9k-26.1.1 16384->20480 MB: {xrv_args}"
+        if os.path.exists("/dev/kvm") and "host,+invtsc,migratable=no" not in xrv_args:
+            return False, f"Wrapper did not upgrade xrv9k qemu64 -> host,+invtsc,migratable=no: {xrv_args}"
+        if os.path.isfile("/opt/qemu/share/qemu/OVMF.fd") and "/opt/qemu/share/qemu/OVMF.fd" not in xrv_args:
+            return False, f"Wrapper did not inject OVMF.fd for xrv9k-26.1.1 without pflash: {xrv_args}"
+        if "e1000,netdev=net0" not in xrv_args:
+            return False, f"Wrapper did not preserve e1000 NIC on xrv9k: {xrv_args}"
+
+        # Satellite 1 regression tests: FortiGate vs FortiAnalyzer, Palo Alto 11.2.5, catvalid/catcontrol 1024/1
+        fgt_dir = os.path.join(tmpdir, "fgt_node")
+        os.makedirs(fgt_dir, exist_ok=True)
+        r_fgt = subprocess.run(
+            [wcopy, "-nographic", "-m", "1024", "-smp", "1",
+             "-hda", "/opt/unetlab/addons/qemu/fortinet-FGT-v7.6.2.F-build3462/virtioa.qcow2",
+             "-device", "e1000,netdev=net0", "-netdev", "tap,id=net0,ifname=vunl12_0,script=no"],
+            cwd=fgt_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=15,
+        )
+        fa = r_fgt.stdout.splitlines()
+        if fa[fa.index("-m") + 1] != "1024" or not any("free-page-reporting=on" in a for a in fa):
+            return False, f"Wrapper failed FortiGate 1024/FPR rule: {fa}"
+        if os.path.exists("/dev/kvm") and "host,+invtsc,migratable=no" not in fa:
+            return False, f"Wrapper missed host,+invtsc on FortiGate: {fa}"
+
+        faz_dir = os.path.join(tmpdir, "faz_node")
+        os.makedirs(faz_dir, exist_ok=True)
+        r_faz = subprocess.run(
+            [wcopy, "-name", "fortinet", "-nographic", "-m", "1024", "-smp", "1",
+             "-hda", "/opt/unetlab/addons/qemu/fortinet-faz-7.6.2-lab/virtioa.qcow2",
+             "-device", "e1000,netdev=net0", "-netdev", "tap,id=net0,ifname=vunl13_0,script=no"],
+            cwd=faz_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=15,
+        )
+        fza = r_faz.stdout.splitlines()
+        if fza[fza.index("-m") + 1] != "4096" or "cpus=2,sockets=1,cores=2,threads=1" not in fza:
+            return False, f"Wrapper failed FortiAnalyzer 4096/2 floor rule (with -name fortinet): {fza}"
+
+        # Relative qcow2 backing-file FAZ detection when execd passes -name fortinet
+        faz_rel_dir = os.path.join(tmpdir, "faz_rel_node")
+        os.makedirs(faz_rel_dir, exist_ok=True)
+        with open(os.path.join(faz_rel_dir, "virtioa.qcow2"), "wb") as qf:
+            qf.write(b"QFI\xfb\x00\x00\x00\x03" + b"/opt/unetlab/addons/qemu/fortinet-FAZ-v7.6.2.F-build3415/virtioa.qcow2".ljust(256, b"\x00"))
+        r_faz_rel = subprocess.run(
+            [wcopy, "-name", "fortinet", "-nographic", "-m", "2048", "-smp", "2",
+             "-drive", "file=virtioa.qcow2,if=virtio"],
+            cwd=faz_rel_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=15,
+        )
+        fzra = r_faz_rel.stdout.splitlines()
+        if fzra[fzra.index("-m") + 1] != "4096" or "cpus=2,sockets=1,cores=2,threads=1" not in fzra:
+            return False, f"Wrapper failed relative qcow2 FortiAnalyzer 4096/2 floor rule: {fzra}"
+
+        pa_dir = os.path.join(tmpdir, "pa_node")
+        os.makedirs(pa_dir, exist_ok=True)
+        r_pa = subprocess.run(
+            [wcopy, "-nographic", "-m", "8192", "-smp", "4",
+             "-hda", "/opt/unetlab/addons/qemu/paloalto-11.2.5/virtioa.qcow2",
+             "-device", "e1000,netdev=net0", "-netdev", "tap,id=net0,ifname=vunl14_0,script=no"],
+            cwd=pa_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=15,
+        )
+        paa = r_pa.stdout.splitlines()
+        if paa[paa.index("-m") + 1] != "6144" or "cpus=2,sockets=1,cores=2,threads=1" not in paa:
+            return False, f"Wrapper failed Palo Alto 8192/4 -> 6144/2 tuning: {paa}"
+        if "virtio-net-pci,netdev=net0,csum=off,gso=off" not in paa or not any("free-page-reporting=on" in a for a in paa):
+            return False, f"Wrapper failed Palo Alto virtio/FPR optimization: {paa}"
+
+        cv_dir = os.path.join(tmpdir, "cv_node")
+        os.makedirs(cv_dir, exist_ok=True)
+        r_cv = subprocess.run(
+            [wcopy, "-nographic", "-m", "2048", "-smp", "2",
+             "-hda", "/opt/unetlab/addons/qemu/catvalid-20.18.2.1-interview/virtioa.qcow2"],
+            cwd=cv_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=15,
+        )
+        cva = r_cv.stdout.splitlines()
+        if cva[cva.index("-m") + 1] != "1024" or "cpus=1,sockets=1,cores=1,threads=1" not in cva:
+            return False, f"Wrapper failed catvalid 2048/2 -> 1024/1 tuning: {cva}"
 
         # Regression test: single-token -device=virtio-balloon-pci (must not inject duplicate balloon0)
         # + c9800cl virtio-net-pci opt-in + vmxnet3 non-vMX non-upgrade guard
@@ -1306,8 +1382,8 @@ def test_opt20_sdwan_optimization():
 
     sdwan_specs = [
         ("catmanager.yml", 24576, 4, "virtio-net-pci", True),
-        ("catcontrol.yml", 2048, 2, "virtio-net-pci", True),
-        ("catvalid.yml", 2048, 2, "virtio-net-pci", True),
+        ("catcontrol.yml", 1024, 1, "virtio-net-pci", True),
+        ("catvalid.yml", 1024, 1, "virtio-net-pci", True),
         ("catvedge.yml", 2048, 2, "virtio-net-pci", True),
         ("vtedge.yml", 1024, 1, "virtio-net-pci", True),
         ("catc8k.yml", 4096, 2, "virtio-net-pci", True),
