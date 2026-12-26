@@ -452,6 +452,17 @@ if [ -f /etc/tmpfiles.d/ksm-advisor.conf ]; then
     fi
 fi
 
+if [ -f /etc/default/pnetlab-ksm ] && grep -qE '^KSM_SMART_SCAN=0\b' /etc/default/pnetlab-ksm 2>/dev/null; then
+    if [ "$IS_DRYRUN" -eq 1 ]; then
+        log_drift "/etc/default/pnetlab-ksm has KSM_SMART_SCAN=0 (expected 1)"
+    else
+        sed -i -E 's/^KSM_SMART_SCAN=.*/KSM_SMART_SCAN=1/' /etc/default/pnetlab-ksm
+        systemctl restart pnetlab-ksm.service >/dev/null 2>&1 || true
+        systemctl restart pnetlab-ksm-idle.service >/dev/null 2>&1 || true
+        log_ok "Restored KSM_SMART_SCAN=1 in /etc/default/pnetlab-ksm."
+    fi
+fi
+
 # Ensure steady-state /etc/default/pnetlab-ksm stays at low-CPU 8.4.x baseline (2000/20ms, gate=2)
 # so pnet-ksm-burst only elevates to 10000/10ms temporarily during VM boot bursts.
 if [ -f /etc/default/pnetlab-ksm ] && grep -qE '^(KSM_PAGES_TO_SCAN=10000|KSM_IDLE_MIN_QEMU=0)\b' /etc/default/pnetlab-ksm 2>/dev/null; then
@@ -497,15 +508,18 @@ fi
 if [ -r /sys/kernel/mm/ksm/use_zero_pages ] && [ "$(cat /sys/kernel/mm/ksm/use_zero_pages 2>/dev/null || echo 0)" != "1" ]; then
     KSM_LIVE_OK=0
 fi
+if [ -r /sys/kernel/mm/ksm/smart_scan ] && [ "$(cat /sys/kernel/mm/ksm/smart_scan 2>/dev/null || echo 0)" != "1" ]; then
+    KSM_LIVE_OK=0
+fi
 if [ "$KSM_LIVE_OK" -eq 0 ]; then
     if [ "$IS_DRYRUN" -eq 1 ]; then
-        log_drift "Upstream KSM static tuning/use_zero_pages not active"
+        log_drift "Upstream KSM static tuning/use_zero_pages/smart_scan not active"
     else
         systemctl restart pnetlab-ksm.service >/dev/null 2>&1 || true
         systemctl restart pnetlab-ksm-idle.service >/dev/null 2>&1 || true
     fi
 else
-    log_ok "Upstream 8.4.x static KSM + use_zero_pages=1 + pnet-ksm-burst active."
+    log_ok "Upstream 8.4.x static KSM + use_zero_pages=1 + smart_scan=1 + pnet-ksm-burst active."
 fi
 
 # ----------------------------------------------------------------------------
