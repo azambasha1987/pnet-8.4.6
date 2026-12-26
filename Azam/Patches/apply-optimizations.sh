@@ -828,12 +828,19 @@ log_info "[9/10] Verifying SQLite permissions, Docker logging, and satellite hyg
 SQLITE_DB="/var/lib/pnetlab/db/pnetlab.db"
 if [ -f "$SQLITE_DB" ]; then
     if [ "$IS_DRYRUN" -eq 1 ]; then
+        _db_dir="$(dirname "$SQLITE_DB")"
+        _db_dir_owner="$(stat -c '%U:%G' "$_db_dir" 2>/dev/null || echo unknown)"
+        _db_dir_mode="$(stat -c '%a' "$_db_dir" 2>/dev/null || echo unknown)"
         for _dbp in "$SQLITE_DB" "${SQLITE_DB}-wal" "${SQLITE_DB}-shm"; do
             [ -e "$_dbp" ] || continue
             _owner="$(stat -c '%U:%G' "$_dbp" 2>/dev/null || echo unknown)"
             _mode="$(stat -c '%a' "$_dbp" 2>/dev/null || echo unknown)"
             [ "$_owner" = "www-data:www-data" ] || log_drift "$_dbp owned by $_owner instead of www-data:www-data"
-            [ "$_mode" = "640" ] || log_drift "$_dbp mode is $_mode instead of 640"
+            if [[ "$_dbp" == *-shm || "$_dbp" == *-wal ]] && [ "$_db_dir_owner" = "www-data:www-data" ] && [ "$_db_dir_mode" = "750" ] && [ "$_mode" = "644" ]; then
+                : # SQLite recreates -wal/-shm as 0644 under webd's UMask=0022; protected by www-data:www-data 0750 parent dir
+            else
+                [ "$_mode" = "640" ] || log_drift "$_dbp mode is $_mode instead of 640"
+            fi
         done
     else
         # Keep SQLite WAL/SHM strictly owned by www-data

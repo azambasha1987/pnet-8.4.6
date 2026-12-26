@@ -13,12 +13,23 @@ fi
 if [ -f /etc/sysctl.d/zz-pnetlab-qemu.conf ]; then
     sysctl --system >/dev/null 2>&1 || true
 fi
-# Prevent any lab node on pnet0 from spoofing the physical LAN router (192.168.1.1)
+# Prevent any lab node on pnet0 from spoofing the physical LAN router (gateway IP)
 # or sending rogue DHCP server replies (UDP sport 67) out the physical uplink.
 if command -v ebtables >/dev/null 2>&1; then
     UPLINK=$(ip -o link show master pnet0 2>/dev/null | awk -F': ' '!/vunl|tap|veth|docker/ {print $2; exit}')
     UPLINK=${UPLINK%%@*}
-    GW_IP=$(ip -4 route show default 2>/dev/null | awk '/^default/ {for (i=1;i<=NF;i++) if ($i=="via") {print $(i+1); exit}}')
+    GW_IP=""
+    _gw_tries=0
+    while [ -z "$GW_IP" ] && [ "$_gw_tries" -lt 10 ]; do
+        GW_IP=$(ip -4 route show default 2>/dev/null | awk '/^default/ {for (i=1;i<=NF;i++) if ($i=="via") {print $(i+1); exit}}')
+        [ -n "$GW_IP" ] && break
+        [ -z "$UPLINK" ] && break
+        _gw_tries=$((_gw_tries + 1))
+        sleep 1
+    done
+    if [ -z "$GW_IP" ] && [ -f /etc/network/interfaces ]; then
+        GW_IP=$(awk '$1=="iface" && $2=="pnet0"{in_p=1; next} $1=="iface"||$1=="auto"||$1=="allow-hotplug"{in_p=0} in_p && $1=="gateway"{print $2; exit}' /etc/network/interfaces 2>/dev/null)
+    fi
     if [ -n "$UPLINK" ] && ip link show "$UPLINK" >/dev/null 2>&1; then
         ebtables -N PNETLAB-GW-GUARD 2>/dev/null || true
         ebtables -F PNETLAB-GW-GUARD 2>/dev/null || true

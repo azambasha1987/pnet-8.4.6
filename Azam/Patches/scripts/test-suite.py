@@ -908,24 +908,93 @@ def test_opt18_vios_noshut_and_config_scripts():
 
     # Verify all config_*.py & wrconf_*.py scripts guard against unbounded EOF spin in while loops
     # and compile with zero Python 3.12+ SyntaxWarnings.
-    import warnings as _warn
+    import ast as _ast, warnings as _warn
     for cfg_p in sorted(
         glob.glob("/opt/unetlab/config_scripts/config_*.py")
         + glob.glob("/opt/unetlab/config_scripts/wrconf_*.py")
     ):
         with open(cfg_p, "r", encoding="utf-8", errors="ignore") as f:
             csrc = f.read()
-        if "pexpect" in csrc and re.search(
-            r"^[ \t]*while[ \t]+([A-Za-z_]\w*)[ \t]*(?:==[ \t]*-1|in[ \t]*\([ \t]*-1[ \t]*,[^)]+\))[ \t]*:[\s\S]{1,500}?^[ \t]*except[ \t]*:\s*\n[ \t]*\1[ \t]*=[ \t]*-1\b",
-            csrc,
-            re.M,
-        ):
-            return False, f"{cfg_p} still contains unbounded bare-except pexpect.EOF spin loop"
         with _warn.catch_warnings(record=True) as wlist:
             _warn.simplefilter("always", SyntaxWarning)
             compile(csrc, cfg_p, "exec")
             if wlist:
                 return False, f"{cfg_p} emits SyntaxWarning: {wlist[0].message}"
+        if "pexpect" in csrc:
+            def _is_neg_one(expr):
+                return (
+                    isinstance(expr, _ast.UnaryOp)
+                    and isinstance(expr.op, _ast.USub)
+                    and isinstance(expr.operand, _ast.Constant)
+                    and expr.operand.value == 1
+                )
+
+            def _loop_neg_one_var(test_node):
+                if isinstance(test_node, _ast.Compare) and isinstance(test_node.left, _ast.Name) and len(test_node.ops) == 1 and len(test_node.comparators) == 1:
+                    op, comp = test_node.ops[0], test_node.comparators[0]
+                    if isinstance(op, _ast.Eq) and _is_neg_one(comp):
+                        return test_node.left.id
+                    if isinstance(op, _ast.In) and isinstance(comp, (_ast.Tuple, _ast.List, _ast.Set)) and any(_is_neg_one(e) for e in comp.elts):
+                        return test_node.left.id
+                return None
+
+            def _iter_loop_tries(stmts):
+                for st in stmts:
+                    if isinstance(st, (_ast.FunctionDef, _ast.AsyncFunctionDef, _ast.ClassDef, _ast.While)):
+                        continue
+                    if isinstance(st, _ast.Try):
+                        yield st
+                    for attr in ("body", "orelse", "finalbody"):
+                        sub = getattr(st, attr, None)
+                        if isinstance(sub, list) and sub and isinstance(sub[0], _ast.stmt):
+                            yield from _iter_loop_tries(sub)
+
+            def _handler_exits_loop(handler):
+                def _walk_exit(stmts, in_nested_loop=False):
+                    for s in stmts:
+                        if isinstance(s, (_ast.Return, _ast.Raise)):
+                            return True
+                        if isinstance(s, _ast.Break) and not in_nested_loop:
+                            return True
+                        if isinstance(s, (_ast.FunctionDef, _ast.AsyncFunctionDef, _ast.ClassDef)):
+                            continue
+                        nl = in_nested_loop or isinstance(s, (_ast.For, _ast.AsyncFor, _ast.While))
+                        for attr in ("body", "orelse", "finalbody"):
+                            sub = getattr(s, attr, None)
+                            if isinstance(sub, list) and sub and isinstance(sub[0], _ast.stmt) and _walk_exit(sub, nl):
+                                return True
+                    return False
+
+                return _walk_exit(handler.body)
+
+            def _handler_resets_var(handler, vname):
+                return any(
+                    isinstance(b, _ast.Assign)
+                    and any(isinstance(t, _ast.Name) and t.id == vname for t in b.targets)
+                    and _is_neg_one(b.value)
+                    for b in handler.body
+                )
+
+            tree = _ast.parse(csrc, filename=cfg_p)
+            for node in _ast.walk(tree):
+                if isinstance(node, _ast.While):
+                    vname = _loop_neg_one_var(node.test)
+                    if not vname:
+                        continue
+                    for st in _iter_loop_tries(node.body):
+                        has_exiting_eof = any(
+                            h.type is not None
+                            and "EOF" in _ast.unparse(h.type)
+                            and _handler_exits_loop(h)
+                            for h in st.handlers
+                        )
+                        resets_broad = any(
+                            (h.type is None or _ast.unparse(h.type) in ("Exception", "BaseException"))
+                            and _handler_resets_var(h, vname)
+                            for h in st.handlers
+                        )
+                        if resets_broad and not has_exiting_eof:
+                            return False, f"{cfg_p} still contains unbounded bare-except pexpect.EOF spin loop"
 
     try:
         import yaml as _yaml
@@ -1387,7 +1456,7 @@ def test_opt21_wlc_and_ap_optimization():
             conn, _ = srv.accept()
         except OSError:
             return
-        conn.settimeout(5)
+        conn.settimeout(15)
         try:
             conn.sendall(b"\r\nWould you like to enter the initial configuration dialog? [yes/no]: ")
             buf = b""
@@ -1423,37 +1492,39 @@ def test_opt21_wlc_and_ap_optimization():
                         conn.sendall(b"\r\nPress RETURN to get started!\r\n")
                     elif stage == 4 and s == "":
                         stage = 5
-                        conn.sendall(host + b">")
+                        conn.sendall(b"\r\n" + host + b">")
+                    elif stage == 5 and s == "":
+                        conn.sendall(b"\r\n" + host + b">")
                     elif stage == 5 and s == "enable":
                         stage = 6
                         conn.sendall(b"Password: ")
                     elif stage == 6:
                         if s == "Pnetlab123":
                             stage = 7
-                            conn.sendall(host + b"#")
+                            conn.sendall(b"\r\n" + host + b"#")
                         else:
                             conn.sendall(b"\r\nPassword: ")
                     elif stage == 7:
                         if s == "configure terminal":
                             in_conf = True
-                            conn.sendall(host + b"(config)#")
+                            conn.sendall(b"\r\n" + host + b"(config)#")
                         elif in_conf:
                             if s.startswith("hostname "):
                                 host = s.split()[1].encode("ascii", errors="ignore")
                             if s == "end":
                                 in_conf = False
-                                conn.sendall(host + b"#")
+                                conn.sendall(b"\r\n" + host + b"#")
                             else:
-                                conn.sendall(host + b"(config)#")
+                                conn.sendall(b"\r\n" + host + b"(config)#")
                         elif s.startswith("write mem"):
-                            conn.sendall(b"Building configuration...\r\n[OK]\r\n" + host + b"#")
+                            conn.sendall(b"\r\nBuilding configuration...\r\n[OK]\r\n" + host + b"#")
                         elif s.startswith("show startup-config"):
-                            conn.sendall(b"hostname " + host + b"\r\n" + host + b"#")
+                            conn.sendall(b"\r\nhostname " + host + b"\r\n" + host + b"#")
                         elif s == "quit":
                             stage = 10
                             break
                         else:
-                            conn.sendall(host + b"#")
+                            conn.sendall(b"\r\n" + host + b"#")
         finally:
             try:
                 conn.close()

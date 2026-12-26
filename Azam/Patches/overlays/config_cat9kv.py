@@ -425,7 +425,7 @@ def config_put(handler, hostname = None, deadline = None, filename = None):
             # "Go to the IOS command prompt without saving this config"
             handler.sendline('0')
         elif i == 5:
-            handler.sendline('\r\n')
+            handler.sendline('')
         elif i == 6 or i == 7:
             if dialog:
                 print('ERROR: login prompt after the setup dialog.')
